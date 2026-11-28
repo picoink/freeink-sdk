@@ -148,3 +148,19 @@ whether those keys navigate pages, chapters, or another UI.
 These profiles are opt-in metadata. They do not rewrite `popKey()` or
 `popRawButton()` events, and raw identities remain stable for saved bindings.
 Applications should let user bindings override profile defaults.
+
+
+### Semantic page-turner service
+
+`PageTurner` consumes descriptor-declared presses through `popUsage()`. Keyboard
+and Consumer usages have separate identities. Held-state tracking is per report
+ID. Input Report Reference descriptors identify GATT notifications. The boot
+keyboard layout applies to the Boot Keyboard Input characteristic.
+
+Clients submit a capture request with the connected device address and a
+reading action. Poll the returned ticket until the worker publishes its result.
+The first non-conflicting press stays in the snapshot until Save or Cancel.
+A failed save keeps the candidate available for another attempt. Test mode
+reports the key and its resolved action. Only ordinary reading mode queues
+actions. Mappings live in the SDK's per-device NVS records and survive a
+switch of foreground application.
