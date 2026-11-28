@@ -405,6 +405,7 @@ void InputManager::asyncPoll() {
     uint8_t stopping = 2;
     if (_asyncState.compare_exchange_strong(stopping, 0)) return;  // No object access after acknowledgement.
     update();
+    if (wasLauncherRequested()) publishEvent({freeink::OrderedInput::Launcher});
     if (wasHomeKeyTapped() || wasHomeKeyLongPressed()) {
       const bool longPress = wasHomeKeyLongPressed();
       xQueueSend(_asyncHomeQueue, &longPress, 0);
@@ -730,6 +731,11 @@ void InputManager::update() {
 
   pressedEvents = 0;
   releasedEvents = 0;
+  launcherRequested_ = false;
+#if FREEINK_TOUCH_CST836U
+  releasedEvents = bezelRelease_;
+  bezelRelease_ = 0;
+#endif
   touchPressedEvent = false;  // one-shot touch coord events, cleared each update()
   touchReleasedEvent = false;
   touchLongPressEvent = false;
@@ -2355,7 +2361,9 @@ void InputManager::applyTouchSnapshot(const TouchSnapshot& next, unsigned long n
 
 #if FREEINK_TOUCH_CST836U
 void InputManager::beginCst836u() {
-  coverContact_ = touchHomeKeyDown = touchHomeKeyLongFired = false;
+  bezel_ = Bezel::Idle;
+  bezelRelease_ = 0;
+  touchHomeKeyDown = touchHomeKeyLongFired = false;
   cstVirtualButtons = 0;
   const auto* reports = BoardConfig::ACTIVE.touch.reports;
   touchDataEnabled = reports && reports->begin();
@@ -2367,38 +2375,70 @@ void InputManager::pollCst836u(unsigned long now) {
   if (!t.reports || !t.reports->read(points, count) || count > 2) {
     if (now - lastCstFrame_ < 150) return;
     suppressTouchContact();
+    bezel_ = Bezel::Blocked;
     touchHomeKeyDown = false;
-    count = 0;
-  } else {
-    lastCstFrame_ = now;
-  }
-
-  // The three electrodes share the digitizer's report, below its glass.
-  // Latch the first electrode until lift. Crossing into the panel or another
-  // electrode while held must not generate a second action.
-  const bool below = count && points[0].y > t.rawMaxX;
-  if (coverContact_ || below) {
-    if (!coverContact_) {
-      coverContact_ = true;
-      if (touchPressed) suppressTouchContact();
-      else if (count == 1 && points[0].y >= 1300 && points[0].x < 480) {
-        const unsigned key = points[0].x / 160;
-        if (key < 2) cstVirtualButtons = 1u << (key == 0 ? BTN_UP : BTN_DOWN);
-        else {
-          touchHomeKeyDown = touchHomeKeyEvent = true;
-          touchHomeKeyDownAt = now;
-          touchHomeKeyLongFired = false;
-        }
-      }
-    }
-    if (touchHomeKeyDown && !touchHomeKeyLongFired && count && now - touchHomeKeyDownAt >= homeLongPressMs_)
-      touchHomeKeyLongEvent = touchHomeKeyLongFired = true;
-    if (!count) {
-      if (touchHomeKeyDown && !touchHomeKeyLongFired) touchHomeKeyTapEvent = true;
-      coverContact_ = touchHomeKeyDown = touchHomeKeyLongFired = false;
-      cstVirtualButtons = 0;
-    }
     if (touchPressed) applyTouchSnapshot({}, now, true);
+    return;
+  }
+  lastCstFrame_ = now;
+
+  auto electrode = [](const freeink::TouchReportPoint& p) {
+    if (p.y < 1300 || p.x >= 480) return Bezel::Blocked;
+    return p.x < 160 ? Bezel::Left : p.x < 320 ? Bezel::Middle : Bezel::Right;
+  };
+  auto finishSingle = [&]() {
+    if (bezel_ == Bezel::Middle && !touchHomeKeyLongFired) touchHomeKeyTapEvent = true;
+    if (bezel_ == Bezel::Left || bezel_ == Bezel::Right) {
+      bezelRelease_ = 1u << (bezel_ == Bezel::Left ? BTN_UP : BTN_DOWN);
+      pressedEvents |= bezelRelease_;
+    }
+    touchHomeKeyDown = touchHomeKeyLongFired = false;
+  };
+  bool below = false;
+  for (uint8_t i = 0; i < count; ++i) below |= points[i].y > t.rawMaxX;
+  if (bezel_ != Bezel::Idle || below) {
+    if (touchPressed) {
+      suppressTouchContact();
+      applyTouchSnapshot({}, now, true);
+      bezel_ = Bezel::Blocked;
+    }
+    if (!count) {
+      finishSingle();
+      bezel_ = Bezel::Idle;
+      return;
+    }
+    if (bezel_ == Bezel::Blocked) return;
+    if (count == 2) {
+      const Bezel first = electrode(points[0]), second = electrode(points[1]);
+      const bool outerPair = (first == Bezel::Left && second == Bezel::Right) ||
+                             (first == Bezel::Right && second == Bezel::Left);
+      const bool sameOrigin = bezel_ == Bezel::Idle ||
+          (bezelId_ == points[0].id && bezel_ == first) ||
+          (bezelId_ == points[1].id && bezel_ == second);
+      launcherRequested_ = outerPair && sameOrigin && points[0].id != points[1].id;
+      bezel_ = Bezel::Blocked;
+      touchHomeKeyDown = false;
+      return;
+    }
+    const auto key = electrode(points[0]);
+    if (bezel_ != Bezel::Idle && bezelId_ != points[0].id) {
+      finishSingle();
+      bezel_ = Bezel::Idle;
+    }
+    if (bezel_ == Bezel::Idle) {
+      bezel_ = key;
+      bezelId_ = points[0].id;
+      if (key == Bezel::Middle) {
+        touchHomeKeyDown = touchHomeKeyEvent = true;
+        touchHomeKeyDownAt = now;
+        touchHomeKeyLongFired = false;
+      }
+    } else if (bezel_ != key) {
+      bezel_ = Bezel::Blocked;
+      touchHomeKeyDown = false;
+    }
+    if (touchHomeKeyDown && !touchHomeKeyLongFired && now - touchHomeKeyDownAt >= homeLongPressMs_)
+      touchHomeKeyLongEvent = touchHomeKeyLongFired = true;
     return;
   }
 

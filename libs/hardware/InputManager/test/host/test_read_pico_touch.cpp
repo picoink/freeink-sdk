@@ -42,21 +42,28 @@ int main() {
     contacts = 1;
     frame[0] = {1, uint16_t(x), 1300};
     advance(input, 4);
-    assert(input.isPressed(InputManager::BTN_UP) == (x < 160));
-    assert(input.isPressed(InputManager::BTN_DOWN) == (x >= 160 && x < 320));
-    assert(input.isHomeKeyDown() == (x >= 320 && x < 480));
-    assert(!input.isTouchPressed());
-    frame[0].y = 200;
-    advance(input);
-    assert(!input.isTouchPressed());
+    assert(!input.wasPressed(InputManager::BTN_UP) && !input.wasPressed(InputManager::BTN_DOWN));
+    assert(input.isHomeKeyDown() == (x >= 160 && x < 320));
     contacts = 0;
     advance(input);
-    assert(input.wasHomeKeyTapped() == (x >= 320 && x < 480));
-    advance(input, 4);
+    assert(input.wasPressed(InputManager::BTN_UP) == (x < 160));
+    assert(input.wasHomeKeyTapped() == (x >= 160 && x < 320));
+    assert(input.wasPressed(InputManager::BTN_DOWN) == (x >= 320 && x < 480));
+    advance(input);
   }
-  contacts = 1;
-  frame[0] = {1, 320, 1300};
-  advance(input);
+  for (bool staggered : {false, true}) {
+    frame[0] = {1, 450, 1300}; frame[1] = {2, 20, 1300};
+    if (staggered) { contacts = 1; advance(input); }
+    contacts = 2; advance(input);
+    assert(input.wasLauncherRequested());
+    advance(input); assert(!input.wasLauncherRequested());
+    contacts = 1; advance(input); contacts = 0; advance(input);
+    assert(!input.wasPressed(InputManager::BTN_UP) && !input.wasPressed(InputManager::BTN_DOWN));
+  }
+  contacts = 1; frame[0] = {1, 20, 1300}; advance(input);
+  frame[0].x = 170; advance(input); contacts = 0; advance(input);
+  assert(!input.wasHomeKeyTapped() && !input.wasPressed(InputManager::BTN_UP));
+  contacts = 1; frame[0] = {1, 200, 1300}; advance(input);
   fail = true;
   advance(input, 10);
   assert(!input.isHomeKeyDown() && !input.wasHomeKeyTapped());

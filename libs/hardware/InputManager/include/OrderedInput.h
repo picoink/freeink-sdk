@@ -5,7 +5,7 @@ namespace freeink {
 // One ordered stream for applications that must preserve gestures across slow
 // rendering. Reset explicitly cancels an incomplete stream after overflow.
 struct OrderedInput {
-  enum Kind : uint8_t { Key, Home, Tap, Swipe, Reset, Shortcut };
+  enum Kind : uint8_t { Key, Home, Tap, Swipe, Reset, Shortcut, Launcher };
   Kind kind = Reset;
   uint8_t button = 0;
   bool pressed = false;
