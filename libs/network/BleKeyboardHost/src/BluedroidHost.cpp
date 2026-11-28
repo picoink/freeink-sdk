@@ -817,7 +817,7 @@ void BleKeyboardHost::startScan(uint32_t ms) {
       scanActive || scanConfigPending || scanStartPending)
     return;
   g_autoReconnect = false;
-  clearSelectedPlanLocked();
+  if(!connected_)clearSelectedPlanLocked();
   deviceCount_ = 0;
   esp_ble_ext_scan_params_t p{};
   p.own_addr_type = BLE_ADDR_TYPE_PUBLIC;

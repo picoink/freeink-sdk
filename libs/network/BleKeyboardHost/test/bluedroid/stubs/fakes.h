@@ -28,7 +28,8 @@ struct Preferences {
  static inline std::map<std::string,std::vector<uint8_t>> data;
  bool begin(const char*,bool=false){return true;} void end(){}
  uint8_t getUChar(const char* k,uint8_t v){return data[k].empty()?v:data[k][0];}
- size_t getBytes(const char* k,void* out,size_t n){n=std::min(n,data[k].size());memcpy(out,data[k].data(),n);return n;}
+ bool remove(const char* k){return data.erase(k)!=0;}
+ size_t getBytes(const char* k,void* out,size_t n){n=std::min(n,data[k].size());if(n)memcpy(out,data[k].data(),n);return n;}
  size_t putUChar(const char* k,uint8_t v){data[k]={v};return 1;}
  size_t putBytes(const char* k,const void* value,size_t n){if(!saveOk)return 0;auto p=static_cast<const uint8_t*>(value);data[k]=std::vector<uint8_t>(p,p+n);return n;}
 };

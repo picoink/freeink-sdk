@@ -43,7 +43,7 @@ constexpr uint16_t kCharBootKbdInput = 0x2A22;
 constexpr uint16_t kCharReportMap = 0x2A4B;
 constexpr uint16_t kDescReportReference = 0x2908;
 // Input report characteristics whose Report Reference id is kept for raw edges.
-constexpr uint8_t kMaxInputReportChars = 4;
+constexpr uint8_t kMaxInputReportChars = RP_HID_REPORTS;
 
 // Page-turner remotes often stream a held key (or omit a clean release frame). If no
 // report arrives within this window, treat the key as released so one physical press
@@ -128,11 +128,12 @@ void printPayloadHex(const NimBLEAdvertisedDevice* dev) {
 #endif
 
 void onHidNotify(NimBLERemoteCharacteristic* chr, uint8_t* data, size_t len, bool) {
-  g_notifyReportId = 0;
   for (uint8_t i = 0; i < g_inputCharCount; ++i) {
-    if (g_inputChars[i].chr == chr) g_notifyReportId = g_inputChars[i].reportId;
+    if (g_inputChars[i].chr != chr) continue;
+    g_notifyReportId = g_inputChars[i].reportId;
+    self().onReportIngest(data,len);
+    return;
   }
-  self().onReportIngest(data, len);
 }
 
 bool setupHid(NimBLEClient* client) {
@@ -184,9 +185,10 @@ bool setupHid(NimBLEClient* client) {
       if (v.size() >= 2 && v[1] != 0x01) isInput = false;
       if (v.size() >= 1) reportId = v[0];
     }
-    if (isInput && c->subscribe(true, onHidNotify)) {
-      subscribed = true;
-      if (g_inputCharCount < kMaxInputReportChars) g_inputChars[g_inputCharCount++] = {c, reportId};
+    if (isInput && g_inputCharCount < kMaxInputReportChars) {
+      g_inputChars[g_inputCharCount++] = {c, reportId};
+      if(c->subscribe(true,onHidNotify))subscribed=true;
+      else --g_inputCharCount;
     }
   }
 
@@ -197,6 +199,7 @@ bool setupHid(NimBLEClient* client) {
     NimBLERemoteCharacteristic* boot = hid->getCharacteristic(NimBLEUUID(kCharBootKbdInput));
     if (boot && boot->canNotify()) {
       self().setBootKeyboardMap();
+      g_inputChars[g_inputCharCount++]={boot,0};
       subscribed = boot->subscribe(true, onHidNotify);
     }
   }
@@ -286,7 +289,11 @@ void doConnect(const char* addrStr, uint8_t type) {
     self().onConnectFailed("No HID input report");
     return;
   }
-  self().onLinkUp(addrStr, nullptr, type);  // name resolved from scan/bond lists
+  const auto identity=g_client->getConnInfo().getIdAddress();
+  const auto address=identity.toString();
+  if(address.size()==17 && address!="00:00:00:00:00:00")
+    self().onLinkUp(address.c_str(),nullptr,identity.getType() & 1,addrStr);
+  else self().onLinkUp(addrStr,nullptr,type);
 }
 
 void connTaskFn(void*) {
@@ -743,7 +750,7 @@ void BleKeyboardHost::setUsageMap(const uint8_t*, size_t) {}
 void BleKeyboardHost::setBootKeyboardMap() {}
 uint8_t BleKeyboardHost::copyDiscovered(DiscoveredDevice (&)[kMaxDiscovered]) const { return 0; }
 void BleKeyboardHost::onReportIngest(const uint8_t*, size_t) {}
-void BleKeyboardHost::onLinkUp(const char*, const char*, uint8_t) {}
+void BleKeyboardHost::onLinkUp(const char*, const char*, uint8_t,const char*) {}
 void BleKeyboardHost::onLinkDown() {}
 void BleKeyboardHost::onConnectFailed(const char*) {}
 bool BleKeyboardHost::takeConnectFailure(char*, size_t) { return false; }

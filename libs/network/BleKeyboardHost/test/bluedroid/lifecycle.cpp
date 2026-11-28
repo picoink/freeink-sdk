@@ -40,12 +40,13 @@ static void completeDiscovery(BleKeyboardHost& host) {
   p = {};
   p.search_cmpl.conn_id = 7;
   event(ESP_GATTC_SEARCH_CMPL_EVT, p);
-  uint8_t map[] = {0x05, 0x07};
+  uint8_t map[] = {0x85,3, 5,7, 0x75,8, 0x95,2, 0x81,1,
+    0x19,0, 0x29,0x65, 0x95,6, 0x81,0};
   p = {};
   p.read.conn_id = 7;
   p.read.handle = 11;
   p.read.value = map;
-  p.read.value_len = 2;
+  p.read.value_len = sizeof(map);
   event(ESP_GATTC_READ_CHAR_EVT, p);
   p = {};
   p.write.conn_id = 7;
