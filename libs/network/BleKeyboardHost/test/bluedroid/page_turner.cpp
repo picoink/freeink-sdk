@@ -181,6 +181,12 @@ int main() {
   event(ESP_GATTC_UNREG_EVT);
   freeink::turner::step();
   assert(service.suspend());
+  service.resume();
+  command(Turner::Command::Enable, 0);
+  nowMs += 180000;
+  freeink::turner::step();
+  assert(!service.snapshot().enabled && !hid.isRunning() &&
+         !hid.isConnecting());
   puts("Page turner exclusive connections, semantic capture, persistence "
        "failure, "
        "cancellation and sleep generation tests passed");

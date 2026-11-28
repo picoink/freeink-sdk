@@ -333,6 +333,8 @@ void execute(const PageTurner::Request &r) {
 void step() {
   if (!initialized) {
     load();
+    if (!config.enabled)
+      host.loadBonds();
     initialized = true;
     armSelected = config.enabled;
   }
@@ -437,9 +439,13 @@ void step() {
         else
           message("连接失败，请检查翻页器后重试");
       }
-      if (connectingPeer[0] && host.isConnected() &&
-          (!strcmp(host.connectedVia(), connectingPeer) ||
-           !strcmp(host.connectedAddr(), connectingPeer))) {
+      const char *expected =
+          connectingPeer[0] ? connectingPeer : config.selected;
+      if (host.isConnected() && expected[0] &&
+          (!strcmp(host.connectedVia(), expected) ||
+           !strcmp(host.connectedAddr(), expected)) &&
+          (connectingPeer[0] ||
+           strcmp(config.selected, host.connectedAddr()))) {
         Config value = config;
         snprintf(value.selected, sizeof(value.selected), "%s",
                  host.connectedAddr());

@@ -186,6 +186,8 @@ class BleKeyboardHost {
   bool takePairingPasskey(uint32_t& out);
 
   // --- Pairings (persisted) --------------------------------------------------
+  // Service owner may inspect stored pairings before starting the radio.
+  void loadBonds();
   uint8_t pairedCount() const { return bondCount_; }
   const PairedHidDevice& paired(uint8_t i) const;
   void forget(const char* addr);
@@ -235,7 +237,6 @@ class BleKeyboardHost {
   void enqueue(const KeyEvent& ev);    // ring push (spinlock-guarded)
   void emitUsage(uint8_t usage, uint8_t mods);  // translate + enqueue
   void persistBonds();
-  void loadBonds();
   BleKeyboardHost() = default;
   BleKeyboardHost(const BleKeyboardHost&) = delete;
   BleKeyboardHost& operator=(const BleKeyboardHost&) = delete;
