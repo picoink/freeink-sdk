@@ -16,6 +16,7 @@
 #include <esp_log.h>
 #endif
 #ifdef FREEINK_HOST
+#include <cstdlib>
 extern "C" bool freeink_host_encode_gray(const uint8_t*,uint16_t,uint16_t,unsigned,uint8_t*,size_t,size_t*);
 #endif
 namespace freeink {
@@ -84,7 +85,7 @@ uint32_t ImageAccelerator::capabilities() {
 #if FREEINK_S31_IMAGE
   return 15;
 #elif defined(FREEINK_HOST)
-  return 4 | 8;
+  return std::getenv("FREEINK_HOST_NO_JPEG_ENCODER") ? 4 : (4 | 8);
 #else
   return 4;
 #endif
