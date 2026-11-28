@@ -271,6 +271,19 @@ void testGrayRotations() {
       }
       FrameTarget compact{packed+guard,width,height,packedStride,FrameFormat::Gray4,rotation};
       CHECK_EQ(PageRenderer::renderText(page,chain,compact),0u);
+      uint8_t resumed[sizeof(packed)],whole[sizeof(packed)];
+      memset(resumed,0xff,sizeof(resumed));memset(whole,0xff,sizeof(whole));
+      PageTextRun pair[]{run,run};pair[1].x+=3;
+      Page two=page;two.runs=pair;two.runCount=2;
+      auto targetRuns=compact;targetRuns.framebuffer=whole+guard;
+      PageRenderer::renderText(two,chain,targetRuns);
+      targetRuns.framebuffer=resumed+guard;
+      TextRenderCursor cursor;unsigned budget=1;
+      auto yield=[](void* p){return (*static_cast<unsigned*>(p))--!=0;};
+      CHECK(!PageRenderer::renderTextRuns(two,chain,targetRuns,cursor,yield,&budget));
+      CHECK_EQ(cursor.nextRun,1u);
+      CHECK(PageRenderer::renderTextRuns(two,chain,targetRuns,cursor));
+      CHECK(!memcmp(whole,resumed,sizeof(whole)));
       for(int py=0;py<height;++py)for(int px=0;px<width;++px) {
         const int gray=expected[guard+py*stride+px];
         CHECK_EQ((packed[guard+py*packedStride+px/2]>>((px&1)?0:4))&15,(gray+8)/17);

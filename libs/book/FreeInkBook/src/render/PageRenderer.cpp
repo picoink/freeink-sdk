@@ -210,9 +210,17 @@ struct ImageBlit {
 
 uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const FrameTarget& target,
                                   uint32_t* firstMissingOut) {
-  uint32_t missing = 0;
-  for (uint16_t r = 0; r < page.runCount; ++r) {
-    const PageTextRun& run = page.runs[r];
+  TextRenderCursor cursor;
+  renderTextRuns(page,fonts,target,cursor);
+  if(cursor.missing && firstMissingOut)*firstMissingOut=cursor.firstMissing;
+  return cursor.missing;
+}
+
+bool PageRenderer::renderTextRuns(const Page& page,FontChain& fonts,const FrameTarget& target,
+                                  TextRenderCursor& cursor,bool (*proceed)(void*),void* context) {
+  for (;cursor.nextRun<page.runCount;++cursor.nextRun) {
+    if(proceed && !proceed(context))return false;
+    const PageTextRun& run = page.runs[cursor.nextRun];
     int32_t penX = run.x;
     uint32_t i = 0;
     uint32_t prev = 0;
@@ -223,7 +231,7 @@ uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const Fram
       RenderFont* font = fonts.fontFor(cp, run.styleFlags, &faceFlags);
       const GlyphBitmap* glyph = font != nullptr ? font->rasterize(cp, run.sizePx) : nullptr;
       if (glyph == nullptr && cp != ' ' && cp != 0xA0) {
-        if (missing++ == 0 && firstMissingOut != nullptr) *firstMissingOut = cp;
+        if (cursor.missing++ == 0) cursor.firstMissing = cp;
         // Preserve the missing-codepoint report while making genuine font gaps
         // visible. The owning service rejects transient font failures.
         const int w=std::max<int>(4,run.sizePx/2), h=std::max<int>(4,run.sizePx*3/4);
@@ -261,7 +269,7 @@ uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const Fram
       }
     }
   }
-  return missing;
+  return true;
 }
 
 BookStatus PageRenderer::renderImages(const Page& page, BookSource& source,

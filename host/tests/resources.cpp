@@ -162,10 +162,12 @@ int main() {
     Json profile;assert(parseJson("{\"memory\":{\"ram_bytes\":65536,\"psram_bytes\":"+std::to_string(capacity)+"}}",profile).empty());
     configureResources(profile);
     PressureCursor ui,worker;memory.pressureSince(ui);memory.pressureSince(worker);
-    auto* prefetched=memory.allocate(4096,Category::Frame,0,Lifetime::Cache);
+    auto* prefetched=memory.allocate(4096,Category::Frame,0,Lifetime::Cache,CacheUse::Adjacent);
+    assert(memory.snapshot().caches[size_t(CacheUse::Adjacent)].current>=4096);
     assert(prefetched && memory.snapshot().categories[size_t(Category::Frame)].cached>=4096);
     memory.retainCachedResult(prefetched);memory.retainCachedResult(prefetched);
     assert(!memory.snapshot().categories[size_t(Category::Frame)].cached);
+    assert(!memory.snapshot().caches[size_t(CacheUse::Adjacent)].current);
     memory.release(prefetched);assert(!memory.snapshot().current);
     auto* occupied=heap_caps_malloc(capacity-cacheReserve(capacity)-128*1024,MALLOC_CAP_SPIRAM);
     assert(occupied && memory.cacheRoom(Category::Font)<128*1024);

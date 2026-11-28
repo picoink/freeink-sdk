@@ -50,6 +50,12 @@ struct FrameTarget {
   FrameRotation rotation = FrameRotation::None;
 };
 
+// Only a fully drawn run advances this cursor. Its owner keeps the same page,
+// font configuration and destination pixels until completion or cancellation.
+struct TextRenderCursor {
+  uint16_t nextRun=0;
+  uint32_t missing=0,firstMissing=0;
+};
 class ImageBackend;
 class PageRenderer {
  public:
@@ -60,6 +66,9 @@ class PageRenderer {
   // `firstMissingOut` (optional) receives the first such codepoint.
   static uint32_t renderText(const Page& page, FontChain& fonts, const FrameTarget& target,
                              uint32_t* firstMissingOut = nullptr);
+
+  static bool renderTextRuns(const Page& page, FontChain& fonts, const FrameTarget& target,
+                             TextRenderCursor& cursor,bool (*proceed)(void*)=nullptr,void* context=nullptr);
 
   // Draws the page's images (streaming decode + Bayer dither). `source`/
   // `zip` are the open book; scratch is released before returning.

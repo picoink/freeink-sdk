@@ -36,13 +36,13 @@ class SharedReadCache {
     // Leave room within the font quota for live FreeType work. The memory
     // service also accounts for foreground headroom and fragmentation.
     constexpr size_t workspace=64*1024;
-    auto room=Memory::get().cacheRoom(Category::Font);
+    auto room=Memory::get().cacheRoom(Category::Font,CacheUse::File);
     const auto available=room>workspace?room-workspace:0;
     while(count && count*(blockSize+sizeof(Tag))+128>available)count/=2;
     if(!count)return;
     {std::lock_guard<std::mutex> lock(p.mutex);if(slot_!=slot || slot->generation!=generation || count<=slot->count)return;}
     const auto bytes=count*(blockSize+sizeof(Tag));
-    auto* replacement=static_cast<uint8_t*>(Memory::get().allocate(bytes,Category::Font,0,Lifetime::Cache));
+    auto* replacement=static_cast<uint8_t*>(Memory::get().allocate(bytes,Category::Font,0,Lifetime::Cache,CacheUse::File));
     if(!replacement)return;
     memset(replacement+count*blockSize,255,count*sizeof(Tag));
     uint8_t* retired=replacement;
