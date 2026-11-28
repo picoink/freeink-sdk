@@ -69,9 +69,19 @@ bool batteryRead(Battery& out) {
   std::lock_guard guard(pmuLock);
   if (!read_pico_pmu_ready() || read_pico_pmu_poll() != ESP_OK) return false;
   const auto& s = *read_pico_pmu_get();
-  const bool chargeKnown = s.qb_charge >= PMU_CHARGE_NOT_CHARGING && s.qb_charge <= PMU_CHARGE_FULL_INFERRED;
-  out = {s.qb_mv, s.qb_soc, bool(s.qb_flags & 1), bool(s.qb_flags & 2), chargeKnown,
-         bool(s.qb_flags & 4), s.qb_charge == PMU_CHARGE_CHARGING || s.qb_charge == PMU_CHARGE_FULL_INFERRED};
+  auto charge = s.qb_charge;
+  if ((charge < PMU_CHARGE_NOT_CHARGING || charge > PMU_CHARGE_FULL_INFERRED) && s.status_ok)
+    charge = s.charge_state;
+  const bool known = charge >= PMU_CHARGE_NOT_CHARGING && charge <= PMU_CHARGE_FULL_INFERRED;
+  const bool statusBattery = s.status_ok && (s.flags & PMU_STATUS_BATTERY_VALID);
+  out.mv = s.qb_flags & 1 ? s.qb_mv : s.battery_mv;
+  out.permille = s.qb_flags & 2 ? s.qb_soc : s.soc_permille;
+  out.voltageValid = (s.qb_flags & 1) || statusBattery;
+  out.socValid = ((s.qb_flags & 2) || statusBattery) && out.permille <= 1000;
+  out.chargeKnown = known;
+  out.charging = charge == PMU_CHARGE_CHARGING;
+  out.fullInferred = charge == PMU_CHARGE_FULL_INFERRED;
+  out.externalPower = out.charging || out.fullInferred;
   return true;
 }
 bool setIndicator(Indicator color, uint8_t brightness, uint16_t fadeMs) {

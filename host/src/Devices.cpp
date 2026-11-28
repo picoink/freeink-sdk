@@ -260,6 +260,7 @@ UsbMassStorageState UsbMassStorage::state() const {
   return _active ? static_cast<UsbMassStorageState>(int(deviceNumber("usb_state", 1)))
                  : UsbMassStorageState::Idle;
 }
+bool UsbMassStorage::hostSuspended() const { return _active && deviceNumber("usb_suspended",0)!=0; }
 bool UsbMassStorage::hostConnected() const {
   return state() == UsbMassStorageState::Connected || state() == UsbMassStorageState::Accessed;
 }

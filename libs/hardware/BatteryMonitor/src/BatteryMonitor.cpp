@@ -809,6 +809,7 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
       status.charging = sample.charging;
       status.externalPowerKnown = sample.chargeKnown;
       status.externalPower = sample.externalPower;
+      status.fullInferred = sample.fullInferred;
     }
     return status;
   }

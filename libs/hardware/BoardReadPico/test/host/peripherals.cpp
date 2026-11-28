@@ -74,6 +74,13 @@ int main() {
   pmu.qb_charge = PMU_CHARGE_FULL_INFERRED;
   pmu.qb_flags = 3; pmu.qb_mv = 4160; pmu.qb_soc = 1000;
   assert(batteryRead(battery) && battery.externalPower && !battery.charging && battery.socValid);
+  assert(battery.fullInferred && battery.chargeKnown && battery.voltageValid);
+  pmu.qb_charge=PMU_CHARGE_CHARGING;
+  assert(batteryRead(battery) && battery.charging && battery.externalPower && !battery.fullInferred);
+  pmu.qb_charge=255; pmu.qb_flags=0;
+  assert(batteryRead(battery) && !battery.chargeKnown && !battery.socValid);
+  pmu.status_ok=true; pmu.charge_state=PMU_CHARGE_NOT_CHARGING;
+  assert(batteryRead(battery) && battery.chargeKnown && !battery.charging && !battery.externalPower);
   uint32_t seconds = 0;
   assert(!readClock(seconds));
   pmu.time_synced = true; pmu.unix_sec = 123456789;

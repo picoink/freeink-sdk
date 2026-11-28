@@ -5,6 +5,9 @@
 #include <Arduino.h>
 #include <USB.h>
 #include <USBMSC.h>
+#if CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 #include <esp_heap_caps.h>
 
 #include <algorithm>
@@ -41,6 +44,11 @@ void routeStorage(bool active) {
   if (!active) delay(250);
   pinMode(36, OUTPUT); digitalWrite(36, active ? LOW : HIGH);
   if (active) delay(250);
+#elif CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
+  // Hardware CDC and OTG share the internal FS PHY. Give the host a detach
+  // interval before changing the identity on the same connector.
+  delay(250);
+  usb_serial_jtag_ll_phy_enable_external(active);
 #else
   (void)active;
 #endif
@@ -189,6 +197,7 @@ bool UsbMassStorage::begin(FsBlockDeviceInterface* dev, uint16_t sectorSize) {
     return false;
   }
   if (!USB.begin()) {
+    routeStorage(false);
     heap_caps_free(gSectorScratch);gSectorScratch=nullptr;
     gMsc.mediaPresent(false);
     gOwner.store(nullptr);
@@ -196,7 +205,7 @@ bool UsbMassStorage::begin(FsBlockDeviceInterface* dev, uint16_t sectorSize) {
     _state.store(UsbMassStorageState::Idle);
     return false;
   }
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || (CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE)
   tud_disconnect();
 #endif
   routeStorage(true);

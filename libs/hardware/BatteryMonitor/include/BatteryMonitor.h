@@ -35,6 +35,7 @@ public:
         int32_t pm1VinMv = -1;
         int32_t pm1VinOutMv = -1;
         int16_t pm1PowerSource = -1;
+        bool fullInferred = false;
     };
 
     // Uses BoardConfig::ACTIVE's battery pins/backend.

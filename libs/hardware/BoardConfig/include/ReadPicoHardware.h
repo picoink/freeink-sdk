@@ -9,7 +9,7 @@ namespace freeink::read_pico {
 using Point = TouchReportPoint;
 struct Battery {
   uint16_t mv, permille;
-  bool voltageValid, socValid, chargeKnown, charging, externalPower;
+  bool voltageValid, socValid, chargeKnown, charging, externalPower, fullInferred;
 };
 enum class Indicator : uint8_t { Off, Red, White, Both };
 bool setIndicator(Indicator color, uint8_t brightness, uint16_t fadeMs = 0);
