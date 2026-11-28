@@ -69,6 +69,7 @@ class VolumeStorage {
   static VolumeStorage& instance();
   bool begin();
   bool mount(StorageVolume);
+  void pollRemovable();
   bool ready(StorageVolume) const;
   bool ready() const { return ready(StorageVolume::Tf) || ready(StorageVolume::Internal); }
   // Only the S31 LCD + native SDMMC backend is eligible for the separately

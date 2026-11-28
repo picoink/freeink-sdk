@@ -701,13 +701,18 @@ bool read_pico_rails_on(void) {
     return rails_on;
 }
 
+esp_err_t read_pico_sd_detect(bool* present) {
+    if (!present) return ESP_ERR_INVALID_ARG;
+    if (!s_ioe) return ESP_ERR_INVALID_STATE;
+    uint8_t inputs;
+    const esp_err_t rc = fca9555_read_reg(s_ioe, 0, &inputs);
+    if (rc == ESP_OK) *present = (inputs & IOE_SD_CD) == 0;
+    return rc;
+}
+
 bool read_pico_sd_present(void) {
-    // 卡座 CD 信号低有效，连接到 FCA9555 P0.6。
-    // 读失败时不要把低有效 CD 判成“有卡”。
-    // / Slot CD is active-low on FCA9555 P0.6. A failed read must not look like "card present".
-    uint8_t in0 = 0xFF;
-    if (s_ioe == NULL || fca9555_read_reg(s_ioe, 0, &in0) != ESP_OK) return false;
-    return (in0 & IOE_SD_CD) == 0;
+    bool present = false;
+    return read_pico_sd_detect(&present) == ESP_OK && present;
 }
 
 void read_pico_clear_ioe_int(void) {

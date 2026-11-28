@@ -25,6 +25,11 @@ int main() {
   writeFail = true; assert(!card.writeSectors(0, buffer.data(), 2));
   writeFail = false; commandFail = true; assert(!card.writeSectors(0, buffer.data(), 2));
   commandFail = false; assert(card.writeSectors(0, buffer.data(), 2));
+  card.invalidateMedia();
+  assert(card.sectorCount()==0 && !card.syncDevice());
+  assert(!card.readSector(0,buffer.data()) && !card.writeSector(0,buffer.data()));
+  card.end();
+  assert(card.begin(pins) && card.sectorCount()==64 && card.syncDevice());
   card.end(); card.end(); assert(hosts == 0 && dmaBuffers == 0 && card.sectorCount() == 0);
   assert(!card.readSector(0, buffer.data()));
   puts("SDMMC init failures, DMA alignment, bounds, chunking, swallowed write errors and cleanup passed");

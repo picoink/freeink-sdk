@@ -89,6 +89,7 @@ esp_err_t read_pico_get_ioe_status(read_pico_status_t* status);
 /// / Sequential 8-register read; refreshes CFG/INV cache. Footer Read and page enter.
 esp_err_t read_pico_get_ioe_status_full(read_pico_status_t* status);
 int read_pico_ioe_int_level(void);
+esp_err_t read_pico_sd_detect(bool* present);
 bool read_pico_sd_present(void);
 bool read_pico_rails_on(void);
 

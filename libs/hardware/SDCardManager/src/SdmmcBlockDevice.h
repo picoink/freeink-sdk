@@ -20,6 +20,7 @@
 // Needs SdFat built with -DUSE_BLOCK_DEVICE_INTERFACE=1 so FsBlockDevice resolves
 // to the generic FsBlockDeviceInterface (set in the de-link build env).
 #include <SdFat.h>  // FsBlockDeviceInterface, Sector_t
+#include <atomic>
 
 namespace freeink {
 
@@ -29,6 +30,8 @@ class SdmmcBlockDevice : public FsBlockDeviceInterface {
   // card. Returns false (and leaves the device unusable) on any failure.
   bool begin(const BoardConfig::SdmmcPins& pins);
   void end() override;
+  bool mediaRemoved() const { return removed_; }
+  void invalidateMedia() { removed_ = true; }
 
   bool isBusy() override { return false; }
   bool readSector(Sector_t sector, uint8_t* dst) override { return readSectors(sector, dst, 1); }
@@ -36,7 +39,7 @@ class SdmmcBlockDevice : public FsBlockDeviceInterface {
   bool writeSector(Sector_t sector, const uint8_t* src) override { return writeSectors(sector, src, 1); }
   bool writeSectors(Sector_t sector, const uint8_t* src, size_t ns) override;
   Sector_t sectorCount() override;
-  bool syncDevice() override { return true; }
+  bool syncDevice() override { return !removed_; }
 
  private:
   static constexpr size_t kSectorSize = 512;
@@ -45,6 +48,7 @@ class SdmmcBlockDevice : public FsBlockDeviceInterface {
   // esp-idf's sdmmc_card_t is a typedef of an anonymous struct, so it can't be
   // forward-declared here (a `struct sdmmc_card_t;` tag is a different, conflicting
   // type). Hold it opaquely and cast in the .cpp, where the esp-idf header is included.
+  std::atomic<bool> removed_{false};
   void* _card = nullptr;
   uint8_t* _dmaBuffer = nullptr;
 };

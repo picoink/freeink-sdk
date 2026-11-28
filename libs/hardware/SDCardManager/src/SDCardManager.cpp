@@ -12,6 +12,10 @@
 #include <soc/gpio_sig_map.h>
 #endif
 
+#if FREEINK_DEVICE_READ_PICO
+#include <read_pico_board.h>
+#endif
+
 #include "SdmmcBlockDevice.h"  // no-op unless FREEINK_SD_SDMMC
 
 #if FREEINK_DEVICE_PAPERMONO
@@ -27,6 +31,17 @@ SDCardManager SDCardManager::instance;
 SDCardManager::SDCardManager() {}
 
 bool SDCardManager::begin() {
+#if FREEINK_DEVICE_READ_PICO
+  if (_dev && _dev->mediaRemoved()) {
+    // No handles remain. Discard the old FAT cache without flushing it into
+    // a different card. The block-device fence also rejects stale closes.
+    if (initialized) _vol.end();
+    _dev->end();
+    initialized = false;
+    cachedTotalBytes = 0;
+    cachedUsedBytesValid = false;
+  }
+#endif
   if (initialized) return true;
 #if FREEINK_DEVICE_READ_PICO
   read_pico_peripherals_begin();
@@ -338,8 +353,22 @@ FsBlockDeviceInterface* SDCardManager::detachFilesystemForRawAccess() { return n
 #endif  // USE_BLOCK_DEVICE_INTERFACE || HAS_SDIO_CLASS
 #endif  // FREEINK_SD_SDMMC
 
+#if FREEINK_DEVICE_READ_PICO
+void SDCardManager::pollMedia(bool canRemount) {
+  bool present = false;
+  if (read_pico_sd_detect(&present) != ESP_OK) return;
+  if (!present && _dev) _dev->invalidateMedia();
+  if (!canRemount) return;
+  if (present && !ready()) begin();
+}
+#endif
+
 bool SDCardManager::ready() const {
+#if FREEINK_DEVICE_READ_PICO
+  return initialized && _dev && !_dev->mediaRemoved();
+#else
   return initialized;
+#endif
 }
 
 std::vector<String> SDCardManager::listFiles(const char* path, const int maxFiles) {

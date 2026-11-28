@@ -36,6 +36,13 @@ StorageIoStats storageIoStats(StorageVolume v){Lock lock(storageMutex());return 
 void storageCacheHit(StorageVolume v){Lock lock(storageMutex());++io[unsigned(v)].cacheHits;}
 std::recursive_mutex& storageMutex() { static std::recursive_mutex mutex; return mutex; }
 VolumeStorage& VolumeStorage::instance() { static VolumeStorage storage; return storage; }
+void VolumeStorage::pollRemovable() {
+#if FREEINK_DEVICE_READ_PICO && !defined(FREEINK_HOST)
+  Lock lock(storageMutex());
+  const auto tf = unsigned(StorageVolume::Tf);
+  SdMan.pollMedia(!reserved_[tf] && !users_[tf]);
+#endif
+}
 bool VolumeStorage::begin() {
   mount(StorageVolume::Internal); mount(StorageVolume::Tf); return ready();
 }

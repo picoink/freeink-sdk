@@ -32,6 +32,9 @@ class SDCardManager {
   SDCardManager();
   bool begin();
   bool ready() const;
+#if FREEINK_DEVICE_READ_PICO
+  void pollMedia(bool canRemount);
+#endif
   // Returns the total card capacity in bytes. Cached at begin(); 0 if not mounted.
   uint64_t sdTotalBytes() const;
   // Returns used space in bytes, cached with a 20-second TTL (freeClusterCount
