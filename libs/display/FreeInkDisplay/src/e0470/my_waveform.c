@@ -1,8 +1,9 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_READ_PICO
 /**
  * @brief MY_WAVEFORM：均衡完整波形与快速裁剪波形
  */
 
-#include "my_waveform.h"
+#include <E0470Waveform.h>
 
 #include "my_waveform_du.h"
 #include "my_waveform_gc.h"
@@ -345,3 +346,5 @@ static void allocate_waveform_data(void) {
     if (!s_fast_du_data) { ESP_LOGE(TAG, "waveform PSRAM exhausted"); abort(); }
     s_fast_du_phases.luts = (const uint8_t*)s_fast_du_data;
 }
+
+#endif

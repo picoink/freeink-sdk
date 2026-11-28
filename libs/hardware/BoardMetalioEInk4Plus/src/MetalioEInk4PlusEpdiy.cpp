@@ -18,7 +18,7 @@
 extern "C" {
 #include "output_lcd/lcd_driver.h"  // EPDiy C header without C++ guards
 }
-#include "waveform/my_waveform.h"
+#include <E0470Waveform.h>
 #include "waveform/e0470_gl4.h"
 #include <ResourceMemory.h>
 
