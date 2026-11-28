@@ -272,7 +272,8 @@ class InputManager {
   // Configure before starting polling. Existing consumers retain the 700 ms default.
   void setHomeLongPressMs(uint32_t ms) { if (!_asyncTask) homeLongPressMs_ = ms ? ms : 1; }
   bool popEvent(freeink::OrderedInput&);
-  static bool hasOuterKeyLauncherChord() {
+  static bool hasOuterKeyLauncherChord() { return false; }
+  static bool hasCenterKeyLauncherHold() {
     return BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Cst836u;
   }
   bool wasLauncherRequested() const { return launcherRequested_; }

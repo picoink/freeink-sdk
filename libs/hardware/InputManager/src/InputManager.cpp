@@ -2387,7 +2387,11 @@ void InputManager::pollCst836u(unsigned long now) {
     return p.x < 160 ? Bezel::Left : p.x < 320 ? Bezel::Middle : Bezel::Right;
   };
   auto finishSingle = [&]() {
-    if (bezel_ == Bezel::Middle && !touchHomeKeyLongFired) touchHomeKeyTapEvent = true;
+    if (bezel_ == Bezel::Middle && !touchHomeKeyLongFired) {
+      // A delayed poll can first observe the hold threshold on release.
+      if (uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_) launcherRequested_ = true;
+      else touchHomeKeyTapEvent = true;
+    }
     if (bezel_ == Bezel::Left || bezel_ == Bezel::Right) {
       bezelRelease_ = 1u << (bezel_ == Bezel::Left ? BTN_UP : BTN_DOWN);
       pressedEvents |= bezelRelease_;
@@ -2408,14 +2412,7 @@ void InputManager::pollCst836u(unsigned long now) {
       return;
     }
     if (bezel_ == Bezel::Blocked) return;
-    if (count == 2) {
-      const Bezel first = electrode(points[0]), second = electrode(points[1]);
-      const bool outerPair = (first == Bezel::Left && second == Bezel::Right) ||
-                             (first == Bezel::Right && second == Bezel::Left);
-      const bool sameOrigin = bezel_ == Bezel::Idle ||
-          (bezelId_ == points[0].id && bezel_ == first) ||
-          (bezelId_ == points[1].id && bezel_ == second);
-      launcherRequested_ = outerPair && sameOrigin && points[0].id != points[1].id;
+    if (count == 2 || (bezel_ == Bezel::Middle && bezelId_ != points[0].id)) {
       bezel_ = Bezel::Blocked;
       touchHomeKeyDown = false;
       return;
@@ -2437,8 +2434,8 @@ void InputManager::pollCst836u(unsigned long now) {
       bezel_ = Bezel::Blocked;
       touchHomeKeyDown = false;
     }
-    if (touchHomeKeyDown && !touchHomeKeyLongFired && now - touchHomeKeyDownAt >= homeLongPressMs_)
-      touchHomeKeyLongEvent = touchHomeKeyLongFired = true;
+    if (touchHomeKeyDown && !touchHomeKeyLongFired && uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_)
+      launcherRequested_ = touchHomeKeyLongFired = true;
     return;
   }
 

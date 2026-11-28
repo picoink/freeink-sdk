@@ -40,7 +40,7 @@ waveform for normal updates.
 | Device | SDK entry points and wiring |
 |---|---|
 | CST836U | `InputManager`, two contact IDs, GPIO43 interrupt and expander reset. The SDK maps portrait raw coordinates to the native panel. |
-| Three bezel keys | From left to right the SDK maps the electrodes to previous/up, Back and next/down. Outer keys commit on release. Two overlapping outer contacts open the launcher once. Holding the middle key emits the Home action. Movement between the glass and bezel requires a lift before a new action. |
+| Three bezel keys | Left and right deliver previous/up and next/down on release. Releasing the middle key after a short tap delivers Back immediately. Holding the middle key until the configured Home hold threshold requests the launcher once and consumes the release. PicoInk sets this threshold to 500 ms. Overlapping bezel contacts are ignored until lift. |
 | Physical power key | `InputManager` and `PowerManager` read the CW32 debounced key state. The PMU supervises soft sleep, power-off and power-on. |
 | CW32L010 | `BatteryMonitor`, `Rtc`, and `PowerManager` share the PMU transport. It reports voltage, estimated charge and charger state. The RTC supports UTC and a one-shot alarm from 10 seconds to 31 days. `ReadPicoHardware.h` exposes the red/white indicator override and release. The complete command and diagnostics interface is in `read_pico_pmu.h`. |
 | FCA9555 and SY7636A | The board owns I²C0 on GPIO39/40 at 400 kHz. Low-level register, rail, temperature and expander diagnostics are available through `read_pico_board.h`. |

@@ -28,6 +28,7 @@ class InputManager {
   void setHomeLongPressMs(uint32_t ms) { if (!running_) homeLongPressMs_ = ms ? ms : 1; }
   bool popEvent(freeink::OrderedInput&);
   static bool hasOuterKeyLauncherChord() { return false; }
+  static bool hasCenterKeyLauncherHold() { return false; }
   bool endAsync();
   bool asyncRunning() const;
   bool prepareForDeepSleep() { return true; }
