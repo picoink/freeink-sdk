@@ -13,7 +13,7 @@ class ImageAccelerator final : public book::ImageBackend {
     void (*leaveHardware)(void*)=nullptr;
     void* context=nullptr;
     size_t budget=8*1024*1024;
-    bool software=false, ppa=true, rgb=false;
+    bool software=false, ppa=true, rgb=false, thumbnail=false;
   };
   struct Stats {
     uint32_t attempts=0, hardware=0, progressive=0, ppa=0, fallback=0;

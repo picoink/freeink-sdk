@@ -251,14 +251,15 @@ void ProgressiveJpeg::release() {
   _coef = nullptr;
 }
 
-size_t ProgressiveJpeg::storeBytes(uint16_t w, uint16_t h, uint8_t hmax, uint8_t vmax) {
+size_t ProgressiveJpeg::storeBytes(uint16_t w, uint16_t h, uint8_t hmax, uint8_t vmax, bool blockAverages) {
   const uint64_t bw = (static_cast<uint64_t>(w) + 8 * hmax - 1) / (8 * hmax) * hmax;
   const uint64_t bh = (static_cast<uint64_t>(h) + 8 * vmax - 1) / (8 * vmax) * vmax;
-  const uint64_t bytes = bw * bh * 64 * sizeof(int16_t);
+  const uint64_t bytes = bw * bh * (blockAverages ? 1 : 64) * sizeof(int16_t);
   return bytes > kMaxStoreBytes ? 0 : static_cast<size_t>(bytes);
 }
 
-ProgressiveJpeg::Status ProgressiveJpeg::begin(ReadFn read, void* ctx) {
+ProgressiveJpeg::Status ProgressiveJpeg::begin(ReadFn read, void* ctx, bool blockAverages) {
+  _blockAverages = blockAverages;
   release();
   _width = _height = 0;
   Reader r(read, ctx);
@@ -267,7 +268,7 @@ ProgressiveJpeg::Status ProgressiveJpeg::begin(ReadFn read, void* ctx) {
 
 ProgressiveJpeg::Status ProgressiveJpeg::decode(ReadFn read, void* ctx, RowFn rowFn, void* user) {
   if (!_coef) return Status::Unsupported;
-  memset(_coef, 0, static_cast<size_t>(_blocksW) * _blocksH * 64 * sizeof(int16_t));
+  memset(_coef, 0, static_cast<size_t>(_blocksW) * _blocksH * (_blockAverages ? 1 : 64) * sizeof(int16_t));
   Reader r(read, ctx);
   const Status status = parse(r, false);
   return status == Status::Ok ? emit(rowFn, user) : status;
@@ -360,7 +361,7 @@ ProgressiveJpeg::Status ProgressiveJpeg::parse(Reader& r, bool headerOnly) {
       mcusX = static_cast<uint16_t>((w + 8 * hmax - 1) / (8 * hmax));
       mcusY = static_cast<uint16_t>((h + 8 * vmax - 1) / (8 * vmax));
       if (headerOnly) {
-        const size_t bytes = storeBytes(w, h, hmax, vmax);
+        const size_t bytes = storeBytes(w, h, hmax, vmax, _blockAverages);
         if (!bytes) return Status::OutOfMemory;
         _coef = static_cast<int16_t*>(allocStore(bytes));
         if (!_coef) return Status::OutOfMemory;
@@ -396,7 +397,7 @@ ProgressiveJpeg::Status ProgressiveJpeg::parse(Reader& r, bool headerOnly) {
       const uint8_t ss = p[0], se = p[1], ah = p[2] >> 4, al = p[2] & 0x0F;
       if (ss > se || se > 63 || (ss == 0 && se != 0) || (ss > 0 && ns != 1)) return Status::ParseError;
       r.startEntropy();
-      if (idx[0] == 0 || ns > 1) scan(r, comps, ns, idx, ss ? ac[ta[0]] : dc[td[0]], dc, td, ss, se, ah, al,
+      if ((!_blockAverages || ss == 0) && (idx[0] == 0 || ns > 1)) scan(r, comps, ns, idx, ss ? ac[ta[0]] : dc[td[0]], dc, td, ss, se, ah, al,
                                       restartInterval, mcusX, mcusY);
       pending = r.nextMarker();
       if (!pending) break;
@@ -442,7 +443,7 @@ void ProgressiveJpeg::scan(Reader& r, const Comp* comps, uint8_t ns, const uint8
             if (idx[i] == 0) {
               const uint32_t col = interleaved ? ux * c.h + bx : ux;
               const uint32_t row = interleaved ? uy * c.v + by : uy;
-              blk = _coef + (static_cast<size_t>(row) * _blocksW + col) * 64;
+              blk = _coef + (static_cast<size_t>(row) * _blocksW + col) * (_blockAverages ? 1 : 64);
             }
             if (!lumaAc) {
               if (ah == 0) {
@@ -534,10 +535,16 @@ ProgressiveJpeg::Status ProgressiveJpeg::emit(RowFn rowFn, void* user) {
   Status status = Status::Ok;
   const uint16_t* qt = _qt[_lumaTq];
   for (uint32_t by = 0; by * 8 < _height && status == Status::Ok; ++by) {
-    for (uint32_t bx = 0; bx < _blocksW; ++bx)
+    if (_blockAverages) {
+      for (uint32_t bx = 0; bx < _blocksW; ++bx) {
+        const int dc = _coef[by * _blocksW + bx] * int(qt[0]);
+        const int value = 128 + ((dc + 4) >> 3);
+        memset(strip + bx * 8, value < 0 ? 0 : value > 255 ? 255 : value, 8);
+      }
+    } else for (uint32_t bx = 0; bx < _blocksW; ++bx)
       idctBlock(_coef + (static_cast<size_t>(by) * _blocksW + bx) * 64, qt, strip + bx * 8, stride);
     for (uint32_t y = 0; y < 8 && by * 8 + y < _height; ++y) {
-      if (!rowFn(user, static_cast<uint16_t>(by * 8 + y), strip + y * stride, _width)) {
+      if (!rowFn(user, static_cast<uint16_t>(by * 8 + y), strip + (_blockAverages ? 0 : y * stride), _width)) {
         status = Status::Stopped;
         break;
       }

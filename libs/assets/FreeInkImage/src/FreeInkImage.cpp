@@ -83,6 +83,8 @@ struct HardwareLease {
 uint32_t ImageAccelerator::capabilities() {
 #if FREEINK_S31_IMAGE
   return 15;
+#elif defined(FREEINK_HOST)
+  return 4 | 8;
 #else
   return 4;
 #endif
@@ -174,8 +176,14 @@ book::ImageBackend::Result ImageAccelerator::decode(book::BookSource& source,con
   if (!info.width || !info.height || info.width>8192 || info.height>8192 ||
       image.width>info.width || image.height>info.height) return declined(Reason::Dimensions);
   if (info.progressive) {
-    const auto bytes=ProgressiveJpeg::storeBytes(info.width,info.height);
-    if (!room(bytes,bytes,work_.budget)) {stats_.reason=Reason::Budget;return Result::OutOfMemory;}
+    auto bytes=ProgressiveJpeg::storeBytes(info.width,info.height);
+    const bool reduced=work_.thumbnail && (!bytes || !room(bytes,bytes,work_.budget));
+    if (reduced) bytes=ProgressiveJpeg::storeBytes(info.width,info.height,4,4,true);
+    const auto available=heap_caps_get_free_size(caps);
+    const bool fits=reduced ? bytes && bytes<=work_.budget && available>128*1024 &&
+        bytes<=available-128*1024 && bytes<=heap_caps_get_largest_free_block(caps)
+        : bytes && room(bytes,bytes,work_.budget);
+    if (!fits) {stats_.reason=Reason::Budget;return Result::OutOfMemory;}
     ProgressiveContext c; c.work=work_;
     c.scaler.srcW=info.width; c.scaler.srcH=info.height;
     c.scaler.dstW=image.width; c.scaler.dstH=image.height; c.scaler.rowFn=rowFn; c.scaler.user=user;
@@ -184,7 +192,7 @@ book::ImageBackend::Result ImageAccelerator::decode(book::BookSource& source,con
     if (c.reader.open(source,entry,scratch)!=book::BookStatus::Ok) return declined(Reason::Format);
     ProgressiveJpeg decoder;
     auto started=micros();
-    const auto opened=decoder.begin(ProgressiveContext::read,&c);
+    const auto opened=decoder.begin(ProgressiveContext::read,&c,reduced);
     if(opened==ProgressiveJpeg::Status::OutOfMemory){stats_.reason=Reason::Allocation;return Result::OutOfMemory;}
     if (opened!=ProgressiveJpeg::Status::Ok) return declined(Reason::Format);
     scratch.release(mark);

@@ -66,6 +66,14 @@ def check(name, jpg, expect_ok=True, max_mean=1.0, max_peak=24):
     diffs = [abs(a - b) for a, b in zip(got, want)]
     mean, peak = sum(diffs) / len(diffs), max(diffs)
     print(f"  {name}: {w}x{h} mean |diff| {mean:.3f}, max {peak}")
+    subprocess.check_call([tool, jpg, out, "block-averages"])
+    _, _, reduced = read_pgm(out)
+    # Complete 8x8 blocks should retain their mean, including restart scans.
+    for y in range(0, h-7, 8):
+        for x in range(0, w-7, 8):
+            block = [want[(y+i)*w+x+j] for i in range(8) for j in range(8)]
+            assert abs(reduced[y*w+x]-sum(block)/64) < 12
+            assert reduced[y*w+x] == reduced[(y+7)*w+x+7]
     assert mean <= max_mean and peak <= max_peak, f"{name}: luma differs from djpeg"
 
 
