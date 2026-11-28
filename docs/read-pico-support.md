@@ -17,10 +17,14 @@ the Zbit ZB25VQ128 HPM table for a custom 120 MHz IDF build.
 
 Both boards use the SDK's EPDiy framebuffer, differential refresh and E0470
 waveform tables. Read Pico reads its per-unit VCOM before enabling the panel
-rails. Its full scan targets the vendor frame period, with 32 lines of prefill.
-The BSP also exposes fast scan with 64 lines of prefill and the vendor
-continuous DU driver. The `EpdiyConfig` takes a full waveform for panel
-conditioning and a trimmed waveform for normal updates.
+rails. The Read Pico build prepares every row of a waveform phase in PSRAM
+before the LCD starts scanning. The LCD DMA buffers stay in internal RAM.
+Use the flash guard linker flags in `platformio.sample.ini` and call
+`freeink::resources::coordinateFlashAccess()` after boot peripherals initialize
+so that flash writes wait for any active scan. The BSP retains the vendor
+full and fast scan timing profiles and continuous DU driver. The
+`EpdiyConfig` takes a full waveform for panel conditioning and a trimmed
+waveform for normal updates.
 
 ## Peripherals
 
@@ -51,8 +55,15 @@ LCD and queues. These checks run without an attached board.
 
 ## Hardware validation
 
-Pending on a physical Read Pico. Bring-up should record the board's factory
-VCOM, PGOOD and actual pixel clock, photograph full gray and partial-refresh
-patterns, and check the touch corners and all four keys. Also check TF
-read/remount, acceleration and interrupt direction, battery/charge readings,
-buzzer and indicator output, wake by key and RTC, and current with ESP EN low.
+On 2026-11-28, a Read Pico with ESP32-S3 rev 0.2, 16 MiB flash and 8 MiB
+PSRAM booted PicoInk from a verified USB flash. Streaming the first GC16
+phase with 32 or 126 rows prefilled exhausted a line queue at row 343 or 367
+respectively. Preparing the whole phase produced a visible launcher. Serial
+diagnostics reported `refresh_succeeded=true`, `scan_faults=0` and a mounted
+TF card. The launcher discovered the Reader, Settings and Wallpaper packages
+on internal storage.
+
+Further hardware checks include factory VCOM, PGOOD and measured pixel clock,
+grayscale and partial-refresh patterns, touch corners and all four keys, TF card
+remount, acceleration and interrupt direction, battery and charge readings,
+buzzer and indicator output, key and RTC wake, and current with ESP EN low.

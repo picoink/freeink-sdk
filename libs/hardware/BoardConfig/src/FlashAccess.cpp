@@ -1,5 +1,5 @@
 #include <FlashAccess.h>
-#if defined(ESP_PLATFORM) && FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if defined(ESP_PLATFORM) && (FREEINK_DEVICE_METALIO_EINK4_PLUS || EPD_LINE_QUEUE_PSRAM)
 #include <ResourceCoordinator.h>
 #include <esp_attr.h>
 #include <freertos/FreeRTOS.h>
