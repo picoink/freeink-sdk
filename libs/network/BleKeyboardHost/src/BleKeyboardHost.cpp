@@ -30,6 +30,7 @@ BleKeyboardHost& BleKeyboardHost::getInstance() {
 #include <string>
 
 #include "HidKeymap.h"
+#include "ble_hid.h"
 
 namespace freeink {
 namespace {
@@ -145,6 +146,7 @@ bool setupHid(NimBLEClient* client) {
     proto->writeValue(&mode, 1, false);
   }
 
+  self().setUsageMap(nullptr, 0);
   // Parse the HID Report Map for usage-page / byte-offset hints, so non-keyboard
   // page-turner remotes can be decoded by the generic fallback in onReportIngest.
   g_hasKeyboardPage = false;
@@ -155,6 +157,7 @@ bool setupHid(NimBLEClient* client) {
   if (NimBLERemoteCharacteristic* rmap = hid->getCharacteristic(NimBLEUUID(kCharReportMap))) {
     if (rmap->canRead()) {
       NimBLEAttValue v = rmap->readValue();
+      self().setUsageMap(v.data(), v.size());
       parseReportMapHints(v.data(), v.size());
       g_bareKeys = bareKeysOf(v.data(), v.size());
 #if FREEINK_BLE_HID_REPORT_DEBUG
@@ -192,7 +195,10 @@ bool setupHid(NimBLEClient* client) {
     // already notifying must never see a half-cleared layout.
     g_bareKeys.len = 0;
     NimBLERemoteCharacteristic* boot = hid->getCharacteristic(NimBLEUUID(kCharBootKbdInput));
-    if (boot && boot->canNotify() && boot->subscribe(true, onHidNotify)) subscribed = true;
+    if (boot && boot->canNotify()) {
+      self().setBootKeyboardMap();
+      subscribed = boot->subscribe(true, onHidNotify);
+    }
   }
   return subscribed;
 }
@@ -228,6 +234,7 @@ void doConnect(const char* addrStr, uint8_t type) {
   NimBLEDevice::getScan()->stop();
   NimBLEAddress addr(std::string(addrStr), type);
   g_disconnectObserved.store(false);
+  self().setLinkPhase(BleKeyboardHost::LinkPhase::Connect);
   if (!g_client->connect(addr)) {
     g_disconnectObserved.store(true);
 #if FREEINK_BLE_HID_SCAN_DEBUG
@@ -252,6 +259,7 @@ void doConnect(const char* addrStr, uint8_t type) {
       return;
     }
   }
+  self().setLinkPhase(BleKeyboardHost::LinkPhase::Discover);
   if (!hasHidService(g_client)) {
 #if FREEINK_BLE_HID_SCAN_DEBUG
     Serial.printf("[BleHid] no HID service: %s\n", addrStr);
@@ -260,6 +268,7 @@ void doConnect(const char* addrStr, uint8_t type) {
     self().onConnectFailed("Not a HID device");
     return;
   }
+  self().setLinkPhase(BleKeyboardHost::LinkPhase::Pair);
   if (!g_client->secureConnection()) {
 #if FREEINK_BLE_HID_SCAN_DEBUG
     Serial.printf("[BleHid] security failed: %s err=%d\n", addrStr, g_client->getLastError());
@@ -268,6 +277,7 @@ void doConnect(const char* addrStr, uint8_t type) {
     self().onConnectFailed("Pairing failed");
     return;
   }
+  self().setLinkPhase(BleKeyboardHost::LinkPhase::Subscribe);
   if (!setupHid(g_client)) {
 #if FREEINK_BLE_HID_SCAN_DEBUG
     Serial.printf("[BleHid] HID setup failed: %s\n", addrStr);
@@ -727,6 +737,11 @@ void BleKeyboardHost::forget(const char*) {}
 bool BleKeyboardHost::popKey(KeyEvent&) { return false; }
 bool BleKeyboardHost::popRawButton(RawButtonEvent&) { return false; }
 void BleKeyboardHost::onScanResultIngest(const char*, const char*, int, uint8_t, bool, bool) {}
+bool BleKeyboardHost::popUsage(UsagePress&) { return false; }
+bool BleKeyboardHost::hasUsageMap() const { return false; }
+void BleKeyboardHost::setUsageMap(const uint8_t*, size_t) {}
+void BleKeyboardHost::setBootKeyboardMap() {}
+uint8_t BleKeyboardHost::copyDiscovered(DiscoveredDevice (&)[kMaxDiscovered]) const { return 0; }
 void BleKeyboardHost::onReportIngest(const uint8_t*, size_t) {}
 void BleKeyboardHost::onLinkUp(const char*, const char*, uint8_t) {}
 void BleKeyboardHost::onLinkDown() {}

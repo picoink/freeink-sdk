@@ -192,6 +192,16 @@ class BleKeyboardHost {
   // --- Translated input ------------------------------------------------------
   // Pop the next key event. Returns false when the queue is empty.
   bool popKey(KeyEvent& out);
+  struct UsagePress { uint32_t key, atMs; };
+  enum class LinkPhase : uint8_t { Idle, Connect, Pair, Discover, Subscribe };
+  LinkPhase linkPhase() const { return linkPhase_.load(); }
+  bool popUsage(UsagePress& out);
+  bool hasUsageMap() const;
+  void setUsageMap(const uint8_t* bytes, size_t size);
+  void setBootKeyboardMap();
+  void setLinkPhase(LinkPhase phase) { linkPhase_.store(phase); }
+  uint8_t copyDiscovered(DiscoveredDevice (&out)[kMaxDiscovered]) const;
+
   // Pop the next raw button edge (see RawButtonEvent). Filled from the same
   // reports as popKey(), in a ring of its own, so an app that never calls it sees
   // no change. A press only goes in with room left for its release; when the
@@ -214,6 +224,9 @@ class BleKeyboardHost {
   // slots stay free after it: a press keeps one for its own release.
   bool pushRawLocked(uint32_t code, bool pressed, uint32_t atMs, uint8_t keycode, uint8_t mods, uint8_t keep,
                      bool wasRest = false);
+  std::atomic<LinkPhase> linkPhase_{LinkPhase::Idle};
+  UsagePress usages_[kKeyQueueLen]{};
+  uint8_t usageHead_ = 0, usageTail_ = 0;
   void ingestRawEdge(const uint8_t* data, size_t len, uint32_t now, uint32_t lastMs);
   void enqueue(const KeyEvent& ev);    // ring push (spinlock-guarded)
   void emitUsage(uint8_t usage, uint8_t mods);  // translate + enqueue

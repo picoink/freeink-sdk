@@ -5,6 +5,7 @@
 #include <BoardConfig.h>
 #if FREEINK_CAP_BLE_HID_HOST && FREEINK_BLE_BLUEDROID
 #include "HidKeymap.h"
+#include "ble_hid.h"
 #include <BluetoothHost.h>
 #include <Preferences.h>
 #include <algorithm>
@@ -143,6 +144,16 @@ esp_bt_uuid_t uuid(uint16_t value) {
   return u;
 }
 void setPhase(Phase p) {
+  using Link = BleKeyboardHost::LinkPhase;
+  Link link = Link::Idle;
+  switch (p) {
+    case Phase::Opening: link = Link::Connect; break;
+    case Phase::Encrypting: link = Link::Pair; break;
+    case Phase::Search: case Phase::Map: case Phase::Protocol: link = Link::Discover; break;
+    case Phase::Reference: case Phase::Subscribe: case Phase::Cccd: link = Link::Subscribe; break;
+    default: break;
+  }
+  BleKeyboardHost::getInstance().setLinkPhase(link);
   phase = p;
   phaseSince = millis();
 }
@@ -380,6 +391,7 @@ void discoverInputs() {
     fail("HID service missing");
     return;
   }
+  BleKeyboardHost::getInstance().setUsageMap(nullptr, 0);
   inputCount = inputIndex = 0;
   mapHandle = protocolHandle = 0;
   uint16_t boot = 0;
@@ -403,7 +415,8 @@ void discoverInputs() {
   }
   if (!inputCount && boot) {
     inputs[inputCount++] = {boot, 0, descriptor(boot, 0x2902), 0, false};
-    protocolHandle = 0;
+    protocolHandle = mapHandle = 0;
+    BleKeyboardHost::getInstance().setBootKeyboardMap();
   }
   if (!inputCount) {
     fail("No HID input characteristic");
@@ -693,6 +706,7 @@ void BleKeyboardHost::poll() {
           fail("HID report map failed");
           break;
         }
+        setUsageMap(e.data, e.size);
         parseReportMapHints(e.data, e.size);
         g_bareKeys = bareKeysOf(e.data, e.size);
         configureProtocol();
@@ -799,7 +813,7 @@ void BleKeyboardHost::poll() {
 #include "HidHostPoll.inc"
 }
 void BleKeyboardHost::startScan(uint32_t ms) {
-  if (!begun_ || stopping || scanning_ || g_connecting || connected_ ||
+  if (!begun_ || stopping || scanning_ || g_connecting ||
       scanActive || scanConfigPending || scanStartPending)
     return;
   g_autoReconnect = false;
