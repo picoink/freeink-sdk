@@ -65,10 +65,23 @@ inline void setBlack(const FrameTarget& t, int32_t x, int32_t y) {
       static_cast<uint8_t>(~(0x80u >> (px & 7)));
 }
 
+inline void putGray4(const FrameTarget& t,int32_t x,int32_t y,uint8_t luminance,bool darken) {
+  auto& dst=t.framebuffer[y*t.widthBytes+(x>>1)];
+  const unsigned shift=(x&1)?0:4;
+  const uint8_t level=(unsigned(luminance)+8)/17;
+  if(!darken || level<((dst>>shift)&15))
+    dst=(dst&~(15u<<shift)) | (level<<shift);
+}
+
 // Applies one glyph coverage sample (0 = transparent, 255 = full ink).
 inline void inkPixel(const FrameTarget& t, int32_t x, int32_t y, uint8_t coverage) {
   if (coverage == 0) return;
   switch (t.format) {
+    case FrameFormat::Gray4: {
+      int32_t px,py;
+      if(toPanel(t,x,y,px,py))putGray4(t,px,py,255-coverage,true);
+      break;
+    }
     case FrameFormat::Gray8: {
       int32_t px, py;
       if (!toPanel(t, x, y, px, py)) return;
@@ -164,11 +177,12 @@ struct ImageBlit {
   static bool onRow(void* user, uint16_t rowY, const uint8_t* gray, uint16_t width) {
     ImageBlit* self = static_cast<ImageBlit*>(user);
     const FrameTarget& t = *self->target;
-    if (t.format == FrameFormat::Gray8) {
+    if (t.format == FrameFormat::Gray8 || t.format == FrameFormat::Gray4) {
       for (uint16_t i = 0; i < width; ++i) {
         int32_t px, py;
         if (toPanel(t, self->x + i, self->y + rowY, px, py)) {
-          t.framebuffer[py * t.widthBytes + px] = gray[i];
+          if(t.format==FrameFormat::Gray4)putGray4(t,px,py,gray[i],false);
+          else t.framebuffer[py * t.widthBytes + px] = gray[i];
         }
       }
       return true;

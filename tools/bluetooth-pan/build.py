@@ -117,19 +117,7 @@ def export_libraries(core, output):
         shutil.rmtree(backup)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core-dir", type=Path, default=Path(".tools/pan-platformio"))
-    parser.add_argument("--work-dir", type=Path, default=Path(".tools/pan-build"))
-    parser.add_argument("--output", type=Path, default=Path(".tools/bluetooth-pan-libs"))
-    parser.add_argument("--export-only", action="store_true", help="Re-export an already compiled isolated package")
-    args = parser.parse_args()
-    core, work, output = (p.resolve() for p in (args.core_dir, args.work_dir, args.output))
-    if core == output or core in output.parents or work in output.parents:
-        parser.error("Output must be separate from the package and build directories")
-    if args.export_only:
-        export_libraries(core, output)
-        return
+def prepare_framework(core, work, chip):
     work.mkdir(parents=True, exist_ok=True)
     cache = work / "downloads"
     python = core / "penv/bin/python"
@@ -155,21 +143,16 @@ def main():
     submodules = json.loads((HERE / "submodules.json").read_text())
     verify_submodules(tree, submodules)
     for item in submodules:
-        include = (lambda path: path.startswith("esp32s31") or "/" not in path) if item["path"] in (
+        if chip != "esp32s31" and "lib_esp32s31/" in item["path"]:
+            continue
+        include = (lambda path: path.startswith(chip) or "/" not in path) if item["path"] in (
             "components/esp_wifi/lib", "components/esp_phy/lib", "components/esp_coex/lib") else (lambda path: True)
         hydrate(idf / item["path"], cache / "submodules" / item["path"].replace("/", "_"),
                 item["repository"], item["sha"], include)
-    patches = [HERE / "esp-idf-pan.patch", HERE / "esp-idf-tls-allocator.patch"]
-    # Check both directions so rerunning with the same input is harmless. Fail
-    # on a different baseline instead of silently producing a mixed framework.
-    patch_env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(idf.parent))
-    for patch in patches:
-        check = subprocess.run(["git", "apply", "--check", str(patch)], cwd=idf, env=patch_env, capture_output=True)
-        if check.returncode == 0:
-            run(["git", "apply", str(patch)], cwd=idf, env=patch_env)
-        else:
-            run(["git", "apply", "--reverse", "--check", str(patch)], cwd=idf, env=patch_env)
-    run([sys.executable, HERE / "test_tls_allocator.py", "--idf", idf])
+    return cache, idf, env, pio
+
+
+def prepare_tinyusb(work, cache):
     component = work / "components/arduino_tinyusb"
     for filename in ("CMakeLists.txt", "Kconfig.projbuild", "include/tusb_config.h"):
         download(f"https://raw.githubusercontent.com/espressif/esp32-arduino-lib-builder/{BUILDER}/components/arduino_tinyusb/{filename}", component / filename)
@@ -206,6 +189,34 @@ def main():
             archive.extractall(cache / "tinyusb", filter="data")
         extracted = next((cache / "tinyusb").iterdir())
         shutil.move(str(extracted), component / "tinyusb")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core-dir", type=Path, default=Path(".tools/pan-platformio"))
+    parser.add_argument("--work-dir", type=Path, default=Path(".tools/pan-build"))
+    parser.add_argument("--output", type=Path, default=Path(".tools/bluetooth-pan-libs"))
+    parser.add_argument("--export-only", action="store_true", help="Re-export an already compiled isolated package")
+    args = parser.parse_args()
+    core, work, output = (p.resolve() for p in (args.core_dir, args.work_dir, args.output))
+    if core == output or core in output.parents or work in output.parents:
+        parser.error("Output must be separate from the package and build directories")
+    if args.export_only:
+        export_libraries(core, output)
+        return
+    cache, idf, env, pio = prepare_framework(core, work, "esp32s31")
+    patches = [HERE / "esp-idf-pan.patch", HERE / "esp-idf-tls-allocator.patch"]
+    # Check both directions so rerunning with the same input is harmless. Fail
+    # on a different baseline instead of silently producing a mixed framework.
+    patch_env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(idf.parent))
+    for patch in patches:
+        check = subprocess.run(["git", "apply", "--check", str(patch)], cwd=idf, env=patch_env, capture_output=True)
+        if check.returncode == 0:
+            run(["git", "apply", str(patch)], cwd=idf, env=patch_env)
+        else:
+            run(["git", "apply", "--reverse", "--check", str(patch)], cwd=idf, env=patch_env)
+    run([sys.executable, HERE / "test_tls_allocator.py", "--idf", idf])
+    prepare_tinyusb(work, cache)
     # Keep the resolved dependency lock, which the hybrid exporter otherwise deletes.
     builder = core / "platforms/espressif32/builder/frameworks/espidf.py"
     script = builder.read_text().replace('os.remove(str(Path(env.subst("$PROJECT_DIR")) / "dependencies.lock"))', 'pass # Preserve dependency lock for reproducible PAN libraries')

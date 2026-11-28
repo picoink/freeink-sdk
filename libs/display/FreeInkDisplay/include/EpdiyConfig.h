@@ -26,6 +26,7 @@ struct EpdiyConfig {
   enum EpdDrawMode fullRefreshMode = MODE_GC16;
   const EpdWaveform* readingWaveform = nullptr; // Four-gray targets, all sixteen source levels.
   bool (*railsReady)() = nullptr;  // verify board-managed PG/VCOM before driving any pixels
+  uint32_t railsIdleMs = 0;  // Keep rails up across a burst of deferred updates.
 };
 
 }  // namespace freeink

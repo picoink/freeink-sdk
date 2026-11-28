@@ -40,8 +40,9 @@ class SharedReadCache {
     // FreeType's live glyph work, and never consume the physical reserve.
     constexpr size_t workspace=64*1024;
     const auto categoryRoom=limits[size_t(Category::Font)]-used;
-    const auto physicalRoom=snapshot.free>reserveBytes?snapshot.free-reserveBytes:0;
-    const auto globalLimit=snapshot.capacity>reserveBytes?snapshot.capacity-reserveBytes:0;
+    const auto reserve=externalReserve(snapshot.capacity);
+    const auto physicalRoom=snapshot.free>reserve?snapshot.free-reserve:0;
+    const auto globalLimit=snapshot.capacity>reserve?snapshot.capacity-reserve:0;
     const auto globalRoom=globalLimit>snapshot.current?globalLimit-snapshot.current:0;
     const auto available=std::min({categoryRoom>workspace?categoryRoom-workspace:0,physicalRoom,globalRoom});
     while(count && count*(blockSize+sizeof(Tag))+128>available)count/=2;

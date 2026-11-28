@@ -33,7 +33,7 @@ namespace book {
 //   Gray8         — one byte per pixel (0 = black); full anti-aliasing for
 //                   grayscale pipelines (IT8951's 16 levels, X3's 2-bit
 //                   planes after quantization downstream).
-enum class FrameFormat : uint8_t { Mono1Dithered, Mono1Sharp, Gray8 };
+enum class FrameFormat : uint8_t { Mono1Dithered, Mono1Sharp, Gray8, Gray4 };
 
 // Rotation from page-logical coordinates into the panel-native framebuffer.
 // The transforms match FreeInkUI's DisplayTarget (Portrait = 90° CW), so a

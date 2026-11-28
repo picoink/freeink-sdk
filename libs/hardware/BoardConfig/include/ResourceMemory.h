@@ -36,6 +36,9 @@ class OwnerScope {
 };
 constexpr size_t MiB = 1024 * 1024;
 constexpr size_t reserveBytes = 2 * MiB;
+constexpr size_t externalReserve(size_t capacity) {
+  return capacity<=8*MiB ? capacity/16 : reserveBytes;
+}
 constexpr uint32_t pressureFor(Category category) {return uint32_t(1)<<size_t(category);}
 constexpr uint32_t globalPressure = (uint32_t(1)<<size_t(Category::Count))-1;
 constexpr std::array<size_t, 7> limits{7*MiB/2,3*MiB/2,2*MiB,3*MiB,3*MiB/2,2*MiB,MiB/2};
@@ -108,12 +111,13 @@ class Memory {
       fail(category,Failure::CategoryLimit);return nullptr;
     }
     const size_t capacity=heap_caps_get_total_size(caps),free=heap_caps_get_free_size(caps);
-    const size_t global=capacity>reserveBytes?capacity-reserveBytes:0;
+    const size_t reserve=externalReserve(capacity);
+    const size_t global=capacity-reserve;
     // The category charges only growth. A physical realloc may still move
     // the block before freeing its predecessor; preserve reserve even during
     // that copy. Shrinking is in-place and needs no additional admission.
     const size_t physicalGrowth=old && growth?charge:growth;
-    if (growth && (stats_.current>global || growth>global-stats_.current || free<reserveBytes || physicalGrowth>free-reserveBytes)) {
+    if (growth && (stats_.current>global || growth>global-stats_.current || free<reserve || physicalGrowth>free-reserve)) {
       fail(category,Failure::GlobalReserve);return nullptr;
     }
     // heap_caps_realloc preserves the original allocation on failure. Shrinking
