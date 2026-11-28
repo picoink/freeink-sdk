@@ -131,7 +131,15 @@ class Memory {
     const size_t charge=size+sizeof(Header)+heapOverhead, previous=old?old->charge:0;
     const size_t growth=charge>previous?charge-previous:0;
     auto& usage=stats_.categories[size_t(category)];
-    if(lifetime==Lifetime::Cache && growth && size>cacheRoomLocked(category,use,&stats_.caches[size_t(use)],size))return nullptr;
+    if(lifetime==Lifetime::Cache && growth && size>cacheRoomLocked(category,use,&stats_.caches[size_t(use)],size)) {
+      // Ask the UI to drop only handles it can prove are no longer viewed.
+      // Generic speculation and local quota limits never disturb other users.
+      if((use==CacheUse::Adjacent || use==CacheUse::History) &&
+          growth<=limits[size_t(category)]-usage.current && stats_.caches[size_t(CacheUse::Cover)].current) {
+        pressure_|=pressureFor(Category::Transient);++epochs_[size_t(Category::Transient)];
+      }
+      return nullptr;
+    }
     if (growth>limits[size_t(category)]-usage.current) {fail(category,Failure::CategoryLimit);return nullptr;}
     const size_t capacity=heap_caps_get_total_size(caps),free=heap_caps_get_free_size(caps);
     const size_t reserve=externalReserve(capacity);
