@@ -158,4 +158,24 @@ int main() {
   assert(stats.failures[size_t(Failure::GlobalReserve)]==2);
   assert(stats.failures[size_t(Failure::ForeignOwner)]==1);
   assert(stats.current==0 && stats.free==stats.capacity);
+  for(size_t capacity:{8*MiB,16*MiB}) {
+    Json profile;assert(parseJson("{\"memory\":{\"ram_bytes\":65536,\"psram_bytes\":"+std::to_string(capacity)+"}}",profile).empty());
+    configureResources(profile);
+    PressureCursor ui,worker;memory.pressureSince(ui);memory.pressureSince(worker);
+    auto* prefetched=memory.allocate(4096,Category::Frame,0,Lifetime::Cache);
+    assert(prefetched && memory.snapshot().categories[size_t(Category::Frame)].cached>=4096);
+    memory.retainCachedResult(prefetched);memory.retainCachedResult(prefetched);
+    assert(!memory.snapshot().categories[size_t(Category::Frame)].cached);
+    memory.release(prefetched);assert(!memory.snapshot().current);
+    auto* occupied=heap_caps_malloc(capacity-cacheReserve(capacity)-128*1024,MALLOC_CAP_SPIRAM);
+    assert(occupied && memory.cacheRoom(Category::Font)<128*1024);
+    assert(!memory.allocate(192*1024,Category::Font,0,Lifetime::Cache));
+    assert(!memory.allocate(192*1024,Category::Transient,0,Lifetime::Cache));
+    assert(!memory.pressureSince(ui));
+    auto* frame=memory.allocate(416000,Category::Frame);assert(frame);
+    assert(!memory.allocate(2*MiB-256,Category::Document));
+    assert(memory.pressureSince(worker)==globalPressure && !memory.pressureSince(worker));
+    assert(memory.pressureSince(ui)==globalPressure);
+    memory.release(frame);heap_caps_free(occupied);
+  }
 }
