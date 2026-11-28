@@ -108,6 +108,30 @@ inline void inkPixel(const FrameTarget& t, int32_t x, int32_t y, uint8_t coverag
   }
 }
 
+// Merge two physical pixels per PSRAM byte. Coverage uses the same rounding
+// as putGray4; an uncovered nibble must retain its previous luminance.
+inline uint8_t glyphLevel(uint8_t coverage) {
+  return uint8_t((263u-coverage)/17u);
+}
+void packedGlyphRow(uint8_t* row,int32_t x,const uint8_t* coverage,int32_t step,int32_t count) {
+  uint8_t* out=row+(x>>1);
+  int32_t column=0;
+  if(x&1) {
+    if(coverage[0]) *out=uint8_t((*out&0xf0)|std::min<unsigned>(*out&15,glyphLevel(coverage[0])));
+    ++out;++column;
+  }
+  for(;column+1<count;column+=2,++out) {
+    const uint8_t high=coverage[column*step],low=coverage[(column+1)*step];
+    if(!(high|low))continue;
+    if((high&low)==255){*out=0;continue;}
+    const uint8_t old=*out;
+    *out=uint8_t(std::min<unsigned>(old>>4,glyphLevel(high))<<4 |
+                 std::min<unsigned>(old&15,glyphLevel(low)));
+  }
+  if(column<count && coverage[column*step])
+    *out=uint8_t(std::min<unsigned>(*out>>4,glyphLevel(coverage[column*step]))<<4 | (*out&15));
+}
+
 void grayGlyph(const FrameTarget& t, const GlyphBitmap& glyph, int32_t x, int32_t y) {
   const bool portrait=t.rotation==FrameRotation::Portrait || t.rotation==FrameRotation::PortraitInverted;
   const int32_t left=std::max<int32_t>(0,x),top=std::max<int32_t>(0,y);
@@ -130,7 +154,12 @@ void grayGlyph(const FrameTarget& t, const GlyphBitmap& glyph, int32_t x, int32_
   // Clip/rotate once per glyph and preserve the scalar minimum-luminance blend.
   for(int32_t row=0;row<rows;++row) {
     const auto* source=glyph.pixels+start+row*rowStep;
-    auto* destination=t.framebuffer+(py+row)*t.widthBytes+px;
+    auto* physicalRow=t.framebuffer+(py+row)*t.widthBytes;
+    if(t.format==FrameFormat::Gray4) {
+      packedGlyphRow(physicalRow,px,source,columnStep,columns);
+      continue;
+    }
+    auto* destination=physicalRow+px;
     for(int32_t column=0;column<columns;++column) {
       const auto coverage=source[column*columnStep];
       if(coverage==255)destination[column]=0;
@@ -245,7 +274,7 @@ bool PageRenderer::renderTextRuns(const Page& page,FontChain& fonts,const FrameT
         const int strikes =
             (run.styleFlags & StyleBold) != 0 && (faceFlags & StyleBold) == 0 ? 2 : 1;
         for (int s = 0; s < strikes; ++s) {
-          if(target.format==FrameFormat::Gray8) {
+          if(target.format==FrameFormat::Gray8 || target.format==FrameFormat::Gray4) {
             grayGlyph(target,*glyph,penX+glyph->xoff+s,run.baselineY+glyph->yoff);
             continue;
           }
