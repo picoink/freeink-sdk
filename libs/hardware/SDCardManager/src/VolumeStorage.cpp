@@ -287,9 +287,9 @@ bool StorageFile::getName(char* out, size_t length) const {
   const char* name = (descriptor_ >= 0 || directory_) ? path_.c_str() : flash_.name(); const char* base = name ? strrchr(name,'/') : nullptr;
   return snprintf(out,length,"%s",base ? base+1 : name ? name : "") < int(length);
 }
-bool StorageFile::iterationFailed() const {
+int StorageFile::errorCode() const {
   Lock lock(storageMutex());if(!valid())return true;
-  if(volume_==StorageVolume::Tf)return sd_.getError()!=0;
+  if(volume_==StorageVolume::Tf)return sd_.getError();
 #ifdef FREEINK_HOST
   return flash_.iterationFailed();
 #else
@@ -305,9 +305,9 @@ StorageFile StorageFile::openNextFile() {
     while(auto entry=readdir(static_cast<DIR*>(directory_))) {
       if(!strcmp(entry->d_name,".") || !strcmp(entry->d_name,".."))continue;
       auto path="/internal"+path_+(path_=="/"?"":"/")+entry->d_name;
-      next=VolumeStorage::instance().open(path.c_str());if(!next)iterationError_=true;else ++io[unsigned(volume_)].entries;return next;
+      next=VolumeStorage::instance().open(path.c_str());if(!next)iterationError_=errno ? errno : EIO;else ++io[unsigned(volume_)].entries;return next;
     }
-    if(errno)iterationError_=true;return next;
+    if(errno)iterationError_=errno;return next;
   }
 #endif
   if (volume_ == StorageVolume::Tf) next.sd_ = sd_.openNextFile(); else next.flash_ = flash_.openNextFile();

@@ -47,7 +47,8 @@ class StorageFile {
   void flush() { sync(); }
   bool getName(char*, size_t) const;
   StorageFile openNextFile();
-  bool iterationFailed() const;
+  bool iterationFailed() const { return errorCode()!=0; }
+  int errorCode() const;
   StorageVolume volume() const { return volume_; }
  private:
   friend class VolumeStorage;
@@ -60,7 +61,7 @@ class StorageFile {
   oflag_t flags_ = O_RDONLY;
   int descriptor_ = -1;
   void* directory_ = nullptr;
-  bool iterationError_ = false;
+  int iterationError_ = 0;
   std::string path_;
 };
 class VolumeStorage {
