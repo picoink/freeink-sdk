@@ -263,6 +263,12 @@ UsbMassStorageState UsbMassStorage::state() const {
 bool UsbMassStorage::hostConnected() const {
   return state() == UsbMassStorageState::Connected || state() == UsbMassStorageState::Accessed;
 }
+bool PowerManager::powerKeyPressed() { return metalio_plus::powerKeyPressed(); }
+void PowerManager::enterSleep(bool off, bool timerWake) {
+  if (off) metalio_plus::powerOff();
+  if (armPowerButtonWakeup(timerWake)) deepSleep();
+}
+void PowerManager::restoreAfterSleepAbort() { metalio_plus::restoreAfterSleepAbort(); }
 bool PowerManager::armPowerButtonWakeup(bool) { return !fault("wake"); }
 bool PowerManager::wokeFromSleep() { return bootCause()==BootCause::Sleep; }
 PowerManager::BootCause PowerManager::bootCause() {

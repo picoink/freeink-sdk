@@ -2,7 +2,40 @@
 
 #include <BoardConfig.h>
 
-#if FREEINK_CAP_IMU
+#if FREEINK_DEVICE_READ_PICO
+#include <read_pico_board.h>
+#include <sc7a20h_lab.h>
+namespace freeink {
+namespace { sc7a20h_handle_t sensor = nullptr; }
+bool Imu::begin() {
+  sensor = read_pico_accelerometer();
+  return begun_ = sensor != nullptr;
+}
+bool Imu::hasGyroscope() const { return false; }
+bool Imu::read(Sample& out) {
+  sc7a20h_sample_t sample;
+  if (!begun_ || !sc7a20h_powered(sensor) || sc7a20h_read_new(sensor, &sample) != ESP_OK) return false;
+  out = {-sample.y_mg / 1000.f, -sample.x_mg / 1000.f, -sample.z_mg / 1000.f, 0, 0, 0};
+  return true;
+}
+bool Imu::sleep() { return begun_ && sc7a20h_power_down(sensor) == ESP_OK; }
+bool Imu::wake() { return begun_ && (sc7a20h_powered(sensor) || sc7a20h_power_up(sensor) == ESP_OK); }
+bool Imu::configureMotionInterrupt(bool enabled, uint8_t threshold, uint8_t duration) {
+  if (!begun_) return false;
+  if (!enabled) return sc7a20h_int_route(sensor, 0) == ESP_OK && sc7a20h_ack_int(sensor) == ESP_OK;
+  if (!threshold || threshold > 127 || duration > 127) return false;
+  sc7a20h_motion_cfg_t cfg{uint16_t(threshold * 16), duration, SC7A20H_AXIS_XYZ};
+  return sc7a20h_arm_pickup_wake(sensor, &cfg) == ESP_OK;
+}
+bool Imu::readMotionInterrupt(bool& motion) {
+  sc7a20h_aoi_src_t source{};
+  const bool ok = begun_ && sc7a20h_aoi_read(sensor, SC7A20H_AOI1, &source) == ESP_OK;
+  motion = ok && source.ia;
+  return ok;
+}
+bool Imu::silenceInterrupt() { return configureMotionInterrupt(false) && sleep(); }
+}
+#elif FREEINK_CAP_IMU
 
 #include <Wire.h>
 #include <I2cBusLock.h>

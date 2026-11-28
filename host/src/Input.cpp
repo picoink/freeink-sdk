@@ -73,7 +73,7 @@ void InputManager::updateButtonsLocked() {
     if (down != pressed_[key] && running_) {
       if (edges_.size() < 32) edges_.push_back({uint32_t(millis()), uint8_t(key), down});
       else edgeOverflow_ = true;
-      freeink::OrderedInput e{}; e.kind = freeink::OrderedInput::Key; e.button = key; e.pressed = down; publishEventLocked(e);
+      freeink::OrderedInput e{}; e.kind = key == BTN_CONFIRM ? freeink::OrderedInput::Shortcut : freeink::OrderedInput::Key; e.button = key; e.pressed = down; publishEventLocked(e);
     }
     if (down && !pressed_[key]) {
       if (running_ && keys_.size() < 32) keys_.push_back(key);

@@ -125,6 +125,7 @@ private:
     bool hasM5Pm1Backend() const;
     bool readM5Pm1Status(Status& status) const;
 
+    bool _boardBattery = false;
     int8_t _adcPin;
     float _dividerMultiplier;
     int8_t _chargeStatusPin;

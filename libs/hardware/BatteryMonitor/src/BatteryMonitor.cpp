@@ -662,7 +662,7 @@ uint16_t readLe16(const uint8_t* bytes) {
 
 BatteryMonitor::BatteryMonitor()
     : BatteryMonitor(BoardConfig::ACTIVE.batteryAdc, BoardConfig::ACTIVE.batteryDividerMultiplier,
-                     BoardConfig::ACTIVE.batteryChargeStatus) {}
+                     BoardConfig::ACTIVE.batteryChargeStatus) { _boardBattery = true; }
 
 namespace {
 // Level meaning "charging" on the charge-status pin, per the active board's
@@ -699,6 +699,9 @@ bool BatteryMonitor::hasM5Pm1Backend() const {
 }
 
 uint16_t BatteryMonitor::readPercentage() const {
+#if FREEINK_DEVICE_READ_PICO
+  if (_boardBattery) return readStatus().percentage;
+#endif
 #if FREEINK_BATTERY_I2C_GAUGE
   // Runtime, per active profile: gauge boards (X3, LilyGo, X4 Pro) read SoC over I2C;
   // ADC boards (X4) in the same binary fall through to the divider path below.
@@ -718,6 +721,9 @@ uint16_t BatteryMonitor::readPercentage() const {
 }
 
 bool BatteryMonitor::readPercentageChecked(uint16_t& out) const {
+#if FREEINK_DEVICE_READ_PICO
+  if (_boardBattery) { auto s = readStatus(); if (s.percentageKnown) out = s.percentage; return s.percentageKnown; }
+#endif
 #if FREEINK_BATTERY_I2C_GAUGE
   if (hasGaugeBackend()) {
     uint16_t soc = 0;
@@ -790,6 +796,24 @@ bool BatteryMonitor::loadDesignCapacity() {
 
 BatteryMonitor::Status BatteryMonitor::readStatus() const {
   Status status;
+#if FREEINK_DEVICE_READ_PICO
+  if (_boardBattery) {
+    freeink::read_pico::Battery sample{};
+    status.supported = true;
+    if (freeink::read_pico::batteryRead(sample)) {
+      status.millivoltsKnown = sample.voltageValid;
+      status.percentageKnown = sample.socValid && sample.permille <= 1000;
+      if (status.millivoltsKnown) status.millivolts = sample.mv;
+      if (status.percentageKnown) status.percentage = (sample.permille + 5) / 10;
+      status.chargingKnown = sample.chargeKnown;
+      status.charging = sample.charging;
+      status.externalPowerKnown = sample.chargeKnown;
+      status.externalPower = sample.externalPower;
+    }
+    return status;
+  }
+#endif
+
 
 #if FREEINK_BATTERY_I2C_GAUGE
   if (hasGaugeBackend()) {
@@ -855,6 +879,9 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
 }
 
 uint16_t BatteryMonitor::readMillivolts() const {
+#if FREEINK_DEVICE_READ_PICO
+  if (_boardBattery) return readStatus().millivolts;
+#endif
 #if FREEINK_BATTERY_I2C_GAUGE
   if (hasGaugeBackend()) {
     uint16_t gaugeMv = 0;
@@ -900,6 +927,9 @@ double BatteryMonitor::readVolts() const {
 }
 
 bool BatteryMonitor::isCharging() const {
+#if FREEINK_DEVICE_READ_PICO
+  if (_boardBattery) return readStatus().charging;
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   freeink::Cx25601n::Status charger;
   return freeink::Cx25601n::readStatus(charger) && charger.charging();
@@ -936,6 +966,9 @@ bool BatteryMonitor::isCharging() const {
 }
 
 bool BatteryMonitor::isExternalPowerPresent(bool* known) const {
+#if FREEINK_DEVICE_READ_PICO
+  if (_boardBattery) { auto s = readStatus(); if (known) *known = s.externalPowerKnown; return s.externalPower; }
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   freeink::Cx25601n::Status charger;
   const bool ok = freeink::Cx25601n::readStatus(charger);

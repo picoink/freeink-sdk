@@ -9,8 +9,9 @@ extern const EpdWaveform MY_WAVEFORM;
 void my_waveform_init(void);
 // Balanced: trimmed GC/GL (36/37 phases), unchanged DU; NULL if unavailable.
 const EpdWaveform* my_waveform_fast(void);
-// Extreme: 30-phase, 8-gray GL only; GC uses the 16-gray profiles.
+// 30-phase eight-gray profile. Read Pico includes both GC16 and GL16.
 const EpdWaveform* my_waveform_gray8(void);
+void e0470_follow_lut_build(int frames, uint8_t (*dst)[16][4]);
 const EpdWaveform* my_waveform_short_du(void);
 /**
  * @brief 获取快速档普通局刷使用的十四相 DU 波形

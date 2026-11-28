@@ -14,6 +14,37 @@
 #endif
 
 namespace freeink {
+bool PowerManager::powerKeyPressed() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (BoardConfig::isMetalioEInk4Plus()) return metalio_plus::powerKeyPressed();
+#endif
+#if FREEINK_DEVICE_READ_PICO
+  return read_pico::powerKeyPressed();
+#else
+  const auto& key = BoardConfig::ACTIVE.input;
+  return key.power >= 0 && digitalRead(key.power) == (key.powerActiveHigh ? HIGH : LOW);
+#endif
+}
+void PowerManager::enterSleep(bool off, bool timerWake) {
+#if FREEINK_DEVICE_READ_PICO
+  // An acknowledged request drops ESP EN. If still running after the PMU
+  // deadline, return to the caller and restore the board.
+  if (read_pico::suspend(off)) delay(5000);
+#else
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (off && BoardConfig::isMetalioEInk4Plus()) metalio_plus::powerOff();
+#endif
+  if (armPowerButtonWakeup(timerWake)) deepSleep();
+#endif
+}
+void PowerManager::restoreAfterSleepAbort() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (BoardConfig::isMetalioEInk4Plus()) metalio_plus::restoreAfterSleepAbort();
+#endif
+#if FREEINK_DEVICE_READ_PICO
+  read_pico::resume();
+#endif
+}
 bool PowerManager::wokeFromSleep() {
   return bootCause()==BootCause::Sleep;
 }
@@ -21,6 +52,10 @@ PowerManager::BootCause PowerManager::bootCause() {
   switch(esp_reset_reason()) {
     case ESP_RST_DEEPSLEEP: return BootCause::Sleep;
     case ESP_RST_POWERON:
+#if FREEINK_DEVICE_READ_PICO
+      if (read_pico::wokeByAlarm()) return BootCause::Sleep;
+#endif
+      return BootCause::PowerRecovery;
     case ESP_RST_BROWNOUT:
     case ESP_RST_PWR_GLITCH: return BootCause::PowerRecovery;
     default: return BootCause::Reset;
@@ -105,6 +140,10 @@ bool PowerManager::armPowerButtonWakeup(bool rtcWake) {
 }
 
 void PowerManager::waitForPowerButtonRelease() {
+#if FREEINK_DEVICE_READ_PICO
+  while (read_pico::powerKeyPressed()) delay(50);
+  return;
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (BoardConfig::isMetalioEInk4Plus()) {
     while (metalio_plus::powerKeyPressed()) delay(50);
@@ -223,8 +262,9 @@ void PowerManager::deepSleep() {
 
 void PowerManager::deepSleepUntilPowerButton() {
   waitForPowerButtonRelease();
-  if (!armPowerButtonWakeup()) esp_restart();  // Never enter sleep without a verified wake route.
-  deepSleep();
+  enterSleep(false, false);
+  restoreAfterSleepAbort();
+  esp_restart();
 }
 
 PowerManager::AbortedSleepInfo PowerManager::takeAbortedSleepInfo() {

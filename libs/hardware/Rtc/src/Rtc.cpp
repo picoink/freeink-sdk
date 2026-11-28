@@ -119,6 +119,11 @@ bool readRegsRetry(uint8_t addr, uint8_t reg, uint8_t* dst, uint8_t len) {
 }  // namespace
 
 bool Rtc::begin() {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Cw32) {
+    return begun_ = read_pico::clockReady();
+  }
+#endif
   const uint8_t addr = BoardConfig::ACTIVE.sensors.rtcAddr;
   if (addr == 0) return false;
   const auto& s = BoardConfig::ACTIVE.sensors;
@@ -150,6 +155,18 @@ bool Rtc::begin() {
 }
 
 bool Rtc::now(DateTime& out) {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Cw32) {
+    uint32_t epoch;
+    if (!begun_ || !read_pico::readClock(epoch)) return false;
+    time_t time = epoch;
+    tm value{};
+    if (!localtime_r(&time, &value)) return false;
+    out = {uint16_t(value.tm_year + 1900), uint8_t(value.tm_mon + 1), uint8_t(value.tm_mday),
+           uint8_t(value.tm_hour), uint8_t(value.tm_min), uint8_t(value.tm_sec), uint8_t(value.tm_wday)};
+    return true;
+  }
+#endif
   const uint8_t addr = BoardConfig::ACTIVE.sensors.rtcAddr;
   if (!begun_ || addr == 0) return false;
   const auto& s = BoardConfig::ACTIVE.sensors;
@@ -226,6 +243,21 @@ bool Rtc::now(DateTime& out) {
 }
 
 bool Rtc::set(const DateTime& dt) {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Cw32) {
+    if (!begun_ || !validDate(dt)) return false;
+    tm value{};
+    value.tm_year = dt.year - 1900;
+    value.tm_mon = dt.month - 1;
+    value.tm_mday = dt.day;
+    value.tm_hour = dt.hour;
+    value.tm_min = dt.minute;
+    value.tm_sec = dt.second;
+    value.tm_isdst = -1;
+    const time_t epoch = mktime(&value);
+    return epoch >= 0 && uint64_t(epoch) <= UINT32_MAX && read_pico::writeClock(epoch);
+  }
+#endif
   if (!validDate(dt)) return false;
   const freeink::I2cBusLock busLock;  // direct transfers below, not only helpers
   const uint8_t addr = BoardConfig::ACTIVE.sensors.rtcAddr;
@@ -297,6 +329,11 @@ bool Rtc::set(const DateTime& dt) {
 }
 
 bool Rtc::cancelWakeTimer() {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Cw32) {
+    return begun_ && read_pico::armAlarm(0);
+  }
+#endif
   const freeink::I2cBusLock busLock;
   if (begun_ && BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Pcf8563) {
     const uint8_t addr = BoardConfig::ACTIVE.sensors.rtcAddr;
@@ -322,6 +359,11 @@ bool Rtc::cancelWakeTimer() {
 }
 
 bool Rtc::armWakeTimer(const uint32_t seconds) {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Cw32) {
+    return begun_ && seconds && read_pico::armAlarm(seconds);
+  }
+#endif
   const freeink::I2cBusLock busLock;  // direct transfers below, not only helpers
   if (begun_ && BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Pcf8563) {
     if (!seconds || seconds > 255UL * 60UL) return false;
@@ -381,6 +423,12 @@ bool Rtc::armWakeTimer(const uint32_t seconds) {
 }
 
 bool Rtc::readWakeTimer(bool& fired) {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Cw32) {
+    fired = false;
+    return begun_ && read_pico::readAlarm(fired);
+  }
+#endif
   fired = false;
   if (begun_ && BoardConfig::ACTIVE.sensors.rtcType == BoardConfig::RtcType::Pcf8563) {
     uint8_t ctrl = 0, sec = 0;

@@ -28,6 +28,10 @@ SDCardManager::SDCardManager() {}
 
 bool SDCardManager::begin() {
   if (initialized) return true;
+#if FREEINK_DEVICE_READ_PICO
+  read_pico_peripherals_begin();
+  if (!read_pico_sd_present()) return false;
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4
   if (BoardConfig::isMetalioEInk4() && !freeink::metalio::ensureBooted()) return false;
 #endif

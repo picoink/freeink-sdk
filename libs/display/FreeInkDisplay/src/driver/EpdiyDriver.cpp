@@ -194,6 +194,16 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
   // The submitter owns the source only until return. Rails can rise while it
   // packs the immutable target, but the scan cannot observe partial pixels.
   while(!_targetReady.load(std::memory_order_acquire))delay(1);
+  if (_cfg.railsReady && !_cfg.railsReady()) {
+    epd_poweroff();
+    _panelKnown = false;
+    _faulted = true;
+    _success.store(false);
+#if CONFIG_PM_ENABLE
+    if (awake) { esp_pm_lock_release(awake); esp_pm_lock_delete(awake); }
+#endif
+    return false;
+  }
   enum EpdDrawError err;
   if (!_panelKnown) {
     err = epd_clear_checked();
