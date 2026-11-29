@@ -89,3 +89,19 @@ Electrical pin timing, optical gray levels, ghosting, current in sleep,
 physical bezel/key presses, motion interrupt edges, unplugged charging state
 and optical/acoustic output require observation at the board. The clock and
 bus frequencies above are firmware readings or configuration values.
+
+### Board initialization with EPDiy configuration, 2026-11-29
+
+A Read Pico (ESP32-S3 rev 0.2) reported firmware ELF SHA-256
+`2c0ef867d65825ff2824514a50bf7d355df23bf8744e4187d24c05de39fab5e0`
+with SDK `39a545c` and EPDiy `f6d5c8c`. The first USB reset produced a ROM
+boot message, then the diagnostic connection was lost. After reconnection,
+the running application reported the expected hash and a mounted TF card.
+Reader listed 23 books and reopened the saved EPUB position.
+
+Serial-injected next and previous page keys moved the reader from page index
+19 to 20 and back. Both 16-gray scans completed all 37 phases, with zero
+scan faults or recovery attempts. The driver measured 411.161 ms and
+410.987 ms of scan time. On returning to page index 19, the EPUB spine index
+(26), character offset (3744) and framebuffer digest (`4b33d3bcdfbba335`)
+all matched their values before the forward turn.
