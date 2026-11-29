@@ -2,10 +2,12 @@
 
 #if FREEINK_CAP_USB_MSC
 
-#include <Arduino.h>
 #include <USB.h>
 #include <USBMSC.h>
-#if CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <MetalioEInk4PlusUsbRoute.h>
+#elif CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
+#include <Arduino.h>
 #include <hal/usb_serial_jtag_ll.h>
 #endif
 #include <esp_heap_caps.h>
@@ -39,11 +41,7 @@ void mountedEvent(void*,esp_event_base_t,int32_t,void*) {
 
 void routeStorage(bool active) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // The two PHYs share one cable. Expose a disconnected bus between device
-  // identities so the host hub can debounce detach before enumerating again.
-  if (!active) delay(250);
-  pinMode(36, OUTPUT); digitalWrite(36, active ? LOW : HIGH);
-  if (active) delay(250);
+  metalio_plus::routeUsbStorage(active);
 #elif CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
   // Hardware CDC and OTG share the internal FS PHY. Give the host a detach
   // interval before changing the identity on the same connector.

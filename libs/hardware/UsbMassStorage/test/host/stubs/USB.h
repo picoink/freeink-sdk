@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 inline bool usbBeginOk = true;
 using esp_event_base_t=const char*;
 inline constexpr int ARDUINO_USB_STARTED_EVENT=0;

@@ -9,11 +9,9 @@
 #if defined(ESP_PLATFORM) && (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
-#endif
 
 namespace freeink {
 
-#if defined(ESP_PLATFORM) && (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 inline bool& i2cBusLockEnabled() {
   static bool enabled = false;
   return enabled;
@@ -43,7 +41,10 @@ class I2cBusLock {
  private:
   const bool held_;
 };
+}  // namespace freeink
 #else
+namespace freeink {
+
 inline void enableI2cBusLock() {}
 
 // User-provided members keep guard variables "used".
@@ -52,6 +53,6 @@ class I2cBusLock {
   I2cBusLock() {}
   ~I2cBusLock() {}
 };
-#endif
 
 }  // namespace freeink
+#endif

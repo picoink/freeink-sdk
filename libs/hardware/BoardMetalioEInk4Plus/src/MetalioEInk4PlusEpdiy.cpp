@@ -59,7 +59,7 @@ void outputLow(gpio_num_t pin) {
   gpio_set_level(pin, 0);
 }
 
-void boardInit(uint32_t epdRowWidth) {
+void boardInit(uint32_t epdRowWidth, const EpdInitConfig*) {
   (void)epdRowWidth;
   mp::ensureBooted(3000);
   mp::setOutputs(TPS_LINES, 0);
