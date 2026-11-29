@@ -254,7 +254,7 @@ enum EpdDrawError continuous_du_scan(EpdiyHighlevelState* hl, EpdRect area) {
             // 0xF0 是 0->15 擦白；0x88 落在 LUT 的中间灰度行上，等于不驱动。
             // / difference is (dest gray << 4) | src gray. 0x0F is 15→0 darken,
             // 0xF0 is 0→15 erase; 0x88 hits a mid-gray LUT row and does not drive.
-            diff_row[x] = state > 0 ? 0x0F : (state < 0 ? 0xF0 : 0x88);
+            diff_row[x] = e0470_pulse_difference(state);
             if (state != 0) {
                 hl->dirty_lines[y] = true;
                 hl->dirty_columns[x / 2] |= (x & 1) ? 0xF0 : 0x0F;
@@ -285,10 +285,9 @@ enum EpdDrawError continuous_du_scan(EpdiyHighlevelState* hl, EpdRect area) {
         int8_t* state_row = s_states + (size_t)y * width;
         for (int x = x0; x <= x1; x++) {
             int8_t* state = &state_row[x];
-            if (*state > 0) {
-                if (--*state == 0) s_pending--;
-            } else if (*state < 0) {
-                if (++*state == 0) s_pending--;
+            if (*state != 0) {
+                *state = e0470_remaining_after_scan(*state);
+                if (*state == 0) s_pending--;
             }
         }
     }

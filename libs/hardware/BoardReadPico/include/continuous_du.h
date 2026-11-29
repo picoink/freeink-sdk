@@ -54,8 +54,7 @@
 /// 在试对称的 6/6，擦白少一相位会让旧圆点退白更快，代价是可能留下更淡的残影。
 /// / Dark and light phase counts. The reference uses 6/7 (erase costs more).
 /// This tree tries 6/6 so old dots fade faster, at the cost of lighter ghosting.
-#define CONTINUOUS_DARK_PHASES 6
-#define CONTINUOUS_LIGHT_PHASES 6
+#include <E0470Pulse.h>
 
 int continuous_du_dark_phases(void);
 int continuous_du_light_phases(void);

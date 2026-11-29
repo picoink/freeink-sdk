@@ -212,6 +212,13 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
     _metrics.recovered = 1;
   }
   if (!railsGood) {
+#if FREEINK_E0470_PICKER
+    if (_previewJob) {
+      _previewJob->error=EPD_DRAW_POWER_FAULT;
+      if (_previewJob->lineUs) _cfg.readingTiming->end(_previewJob->lineUs,false);
+      _previewJob=nullptr;
+    }
+#endif
     epd_poweroff();
     _railsHeld=false;
     _panelKnown = false;
@@ -223,6 +230,13 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
     return false;
   }
   enum EpdDrawError err;
+#if FREEINK_E0470_PICKER
+  if (_previewJob) {
+    err = scanPreview(*_previewJob, temperature());
+    _previewJob->error = err;
+    _previewJob = nullptr;
+  } else
+#endif
   if (!_panelKnown) {
     err = epd_clear_checked();
     if (err == EPD_DRAW_SUCCESS) {
