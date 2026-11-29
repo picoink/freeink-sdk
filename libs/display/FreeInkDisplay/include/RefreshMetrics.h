@@ -27,6 +27,7 @@ struct RefreshMetrics {
   uint32_t fault_thread = 0;
 
   uint32_t pixel_clock_hz = 0;
+  uint8_t reading_line_us=0; // zero uses the original board line timing
   uint8_t gray_levels=0,clean=0,reading=0,recovered=0;
 };
 }

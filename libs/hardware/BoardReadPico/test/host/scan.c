@@ -16,6 +16,14 @@ void epd_set_lcd_pixel_clock_MHz(int mhz) { clock_mhz = mhz; }
 void epd_lcd_set_prefill_lines(int lines) { prefill = lines; }
 
 int main(void) {
+    const int candidates[] = {14, 12, 10, 9};
+    for (unsigned i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
+        E0470ScanTiming scan = e0470_scan_timing(1216, 16, 701, 20, candidates[i], 134);
+        assert(scan.line_us == candidates[i] && scan.line_data == 152);
+        assert(scan.line_start == 6 && scan.line_back_porch == 16 && scan.line_end >= 4);
+        assert(scan.line_end + 174 == 20 * scan.line_us);
+        assert(scan.ckv_high_01us == candidates[i] * 10 - 12);
+    }
     read_pico_epd_scan_t full, fast;
     for (int mhz = 12; mhz <= 24; ++mhz) {
         read_pico_epd_scan(mhz, READ_PICO_EPD_SCAN_FULL, &full);

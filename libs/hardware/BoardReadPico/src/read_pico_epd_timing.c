@@ -16,12 +16,6 @@
 
 #define TAG "read_pico"
 
-// 规格给的消隐下界：行起始 ≥0.3µs、行后肩 ≥0.8µs、行结束 ≥4 钟。
-// / Spec blanking floors: line start ≥0.3 µs, back porch ≥0.8 µs, line end ≥4 clocks.
-#define LINE_START_MIN_NS 300
-#define LINE_BACK_MIN_NS 800
-#define LINE_END_MIN_CLK 4
-
 // 帧消隐：起始 1 行、后肩固定 4 行、结束 12 行。
 // / Frame blanking: 1 start line, 4-line back porch, 12 end lines.
 #define FRAME_START_LINES 1
@@ -54,12 +48,6 @@ static int clampi(int v, int lo, int hi) {
     return v;
 }
 
-static int ceil_div(int n, int d) { return (n + d - 1) / d; }
-
-// ceil(ns × f / 1000)：把一段最小时间换成 f MHz 下的整数钟。
-// / ceil(ns × f / 1000): minimum time to integer clocks at f MHz.
-static int clocks_for_ns(int ns, int pclk_mhz) { return ceil_div(ns * pclk_mhz, 1000); }
-
 static LcdLineTiming_t scan_to_line(const read_pico_epd_scan_t* s) {
     return (LcdLineTiming_t){
         .le_high_time = s->line_start,
@@ -82,47 +70,10 @@ void read_pico_epd_scan(
     pclk_mhz = clampi(pclk_mhz, READ_PICO_EPD_PCLK_MIN_MHZ, READ_PICO_EPD_PCLK_MAX_MHZ);
 
     const EpdDisplay_t* display = epd_get_display();
-    const int p = display->bus_width / 2;  // 每像素 2bit，一钟推满整条总线 / 2 bits/pixel, one clock fills the bus
-    const int ldl = display->width / p;    // p 必须整除 H，否则一行落不到整数钟上 / p must divide H or the line is not an integer clock count
-    const int vall = FRAME_START_LINES + FRAME_BACK_LINES + display->height + FRAME_END_LINES;
-    const int lsl = clocks_for_ns(LINE_START_MIN_NS, pclk_mhz);
-    const int lbl = clocks_for_ns(LINE_BACK_MIN_NS, pclk_mhz);
-
-    // 余量给 L_EL，让 L_DL 落在 CKV 高电平里。后肩只取规格下界。
-    // / Slack goes to L_EL so L_DL sits inside CKV high. Back porch is the spec floor only.
-    int line_us = ceil_div(ldl + lsl + lbl + LINE_END_MIN_CLK, pclk_mhz);
-    if (profile == READ_PICO_EPD_SCAN_FULL) {
-        const int target_line_us = (s_frame_target_us + vall / 2) / vall;
-        if (target_line_us > line_us) line_us = target_line_us;
-    }
-
-    int line_clocks = line_us * pclk_mhz;
-    int lel = line_clocks - ldl - lsl - lbl;
-    if (lel < LINE_END_MIN_CLK) {
-        line_us++;
-        line_clocks = line_us * pclk_mhz;
-        lel = line_clocks - ldl - lsl - lbl;
-    }
-
-    out->pclk_mhz = pclk_mhz;
-    out->px_per_clk = p;
-    out->line_start = lsl;
-    out->line_back_porch = lbl;
-    out->line_data = ldl;
-    out->line_clocks = line_clocks;
-    out->line_end = lel;
-    out->line_us = line_us;
-    out->frame_lines = vall;
-    out->frame_us = line_us * vall;
-    out->frame_hz_x100 = 100000000 / out->frame_us;
-
-    // 开门至少盖住有效数据，再按厂家 LGONL 上限收；短行盖不住就收到行长减 1.2µs。
-    // / Gate must cover active data, then cap at vendor LGONL; if the line is
-    // too short, cap at line length minus 1.2 µs.
-    const int data_end_01us = ceil_div((lsl + lbl + ldl) * 10, pclk_mhz);
-    int ckv = s_ckv_high_max_01us;
-    if (ckv < data_end_01us) ckv = data_end_01us;
-    out->ckv_high_01us = clampi(ckv, CKV_LOW_MIN_01US, line_us * 10 - CKV_LOW_MIN_01US);
+    const int rows = FRAME_START_LINES + FRAME_BACK_LINES + display->height + FRAME_END_LINES;
+    const int target = profile == READ_PICO_EPD_SCAN_FULL ? (s_frame_target_us + rows / 2) / rows : 0;
+    *out = e0470_scan_timing(display->width, display->bus_width, rows, pclk_mhz, target,
+                            s_ckv_high_max_01us);
 }
 
 int read_pico_epd_refresh_ms(int pclk_mhz, read_pico_epd_scan_profile_t profile, int phases) {

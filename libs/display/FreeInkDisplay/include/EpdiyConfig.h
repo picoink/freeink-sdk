@@ -9,6 +9,14 @@ namespace freeink {
 
 inline constexpr uint32_t kReadingRailsIdleMs = 8000;
 
+// Optional partial-text scan profile. The display worker owns the LCD from
+// begin through end, including the hold-only qualification on first use.
+struct ReadingScanTiming {
+  int (*selected)();  // zero uses the ordinary board timing
+  EpdDrawError (*begin)(int lineUs, EpdiyHighlevelState& state, int temperature);
+  void (*end)(int lineUs, bool success);
+};
+
 // Board wiring for EpdiyDriver. The board owns its EPDiy board definition
 // (power sequencing, LCD bus pins and timing); the SDK owns the framebuffer
 // conversion and refresh policy. Geometry comes from the ACTIVE BoardProfile and
@@ -29,6 +37,7 @@ struct EpdiyConfig {
   const EpdWaveform* readingWaveform = nullptr; // Four-gray targets, all sixteen source levels.
   bool (*railsReady)() = nullptr;  // verify board-managed PG/VCOM before driving any pixels
   uint32_t railsIdleMs = 0;  // Keep rails up across a burst of deferred updates.
+  const ReadingScanTiming* readingTiming = nullptr;
 };
 
 }  // namespace freeink
