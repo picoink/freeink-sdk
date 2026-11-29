@@ -1,4 +1,4 @@
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_READ_PICO
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_PICOINK_PRO
 /**
  * @brief MY_WAVEFORM：均衡完整波形与快速裁剪波形
  */
@@ -124,7 +124,7 @@ static const EpdWaveformMode s_gl16_mode = {
 };
 
 static const EpdWaveformMode* s_modes[] = {
-#if FREEINK_DEVICE_READ_PICO
+#if FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_PICOINK_PRO
     &my_wm_du,
 #else
     &s_du_mode,

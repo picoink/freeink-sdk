@@ -1,0 +1,23 @@
+{
+  "name": "BoardPicoInkPro",
+  "version": "0.1.0",
+  "description": "PicoInk Pro EPDiy V7 display configuration for ESP32-S31.",
+  "keywords": "picoink, esp32s31, epaper, epdiy, board",
+  "authors": [
+    {
+      "name": "FreeInk SDK Contributors"
+    }
+  ],
+  "dependencies": {
+    "BoardConfig": "*",
+    "EInkDisplay": "*",
+    "epdiy": "*"
+  },
+  "platforms": "espressif32",
+  "frameworks": [
+    "arduino"
+  ],
+  "build": {
+    "libArchive": false
+  }
+}

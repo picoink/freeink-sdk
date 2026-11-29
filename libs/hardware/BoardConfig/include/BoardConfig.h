@@ -97,6 +97,9 @@
 #if FREEINK_DEVICE_METALIO_EINK4
 #include "MetalioEInk4Board.h"
 #endif
+#ifndef FREEINK_DEVICE_PICOINK_PRO
+#define FREEINK_DEVICE_PICOINK_PRO 0
+#endif
 #ifndef FREEINK_DEVICE_READ_PICO
 #define FREEINK_DEVICE_READ_PICO 0
 #endif
@@ -118,9 +121,9 @@
       FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_SILKSCREEN || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER ||               \
       FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 ||         \
       FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
-      FREEINK_DEVICE_E1001 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
+      FREEINK_DEVICE_E1001 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_PICOINK_PRO)
 #error \
-    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, SILKSCREEN, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, METALIO_EINK4, PICCO, E1001, READ_PICO, METALIO_EINK4_PLUS) in your build env — see platformio.sample.ini."
+    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, SILKSCREEN, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, METALIO_EINK4, PICCO, E1001, READ_PICO, METALIO_EINK4_PLUS, PICOINK_PRO) in your build env — see platformio.sample.ini."
 #endif
 // Each device belongs to one MCU family; a binary targets exactly one. X3/X4 are
 // ESP32-C3; M5 PaperColor/Murphy/Silkscreen/LilyGo are ESP32-S3; M5Paper v1.1 is the
@@ -135,7 +138,7 @@
    FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
    FREEINK_DEVICE_E1001 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_READ_PICO)
 #define FREEINK_MCU_ESP32 (FREEINK_DEVICE_M5PAPER)
-#define FREEINK_MCU_S31 (FREEINK_DEVICE_METALIO_EINK4_PLUS)
+#define FREEINK_MCU_S31 (FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_PICOINK_PRO)
 #if (FREEINK_MCU_C3 + FREEINK_MCU_C61 + FREEINK_MCU_S3 + FREEINK_MCU_ESP32 + FREEINK_MCU_S31) != 1
 #error \
     "FreeInk: all selected devices must share one MCU family — ESP32-C3 (X3/X4), ESP32-C61 (OnePage), ESP32-S3 (M5/Murphy/Silkscreen/LilyGo/Sticky/X4Pro), ESP32 (M5Paper), or ESP32-S31 (Metalio E-Ink4-Plus). Build one binary per family."
@@ -229,6 +232,9 @@
 #if FREEINK_DEVICE_READ_PICO
 #define FREEINK_DRIVER_EPDIY 1
 #define FREEINK_EPDIY_CONFIG readPicoEpdiyConfig
+#elif FREEINK_DEVICE_PICOINK_PRO
+#define FREEINK_DRIVER_EPDIY 1
+#define FREEINK_EPDIY_CONFIG picoInkProEpdiyConfig
 #elif FREEINK_DEVICE_METALIO_EINK4_PLUS
 #define FREEINK_DRIVER_EPDIY 1
 #ifndef FREEINK_EPDIY_CONFIG
@@ -453,7 +459,7 @@
 // (The prebuilt Arduino-ESP32 libs disable BSS-in-PSRAM, so this is a runtime
 // heap allocation, not EXT_RAM_BSS_ATTR.)
 #ifndef FREEINK_FB_PSRAM
-#if defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PICCO
+#if defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_PICOINK_PRO || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PICCO
 #define FREEINK_FB_PSRAM 1
 #else
 #define FREEINK_FB_PSRAM 0
@@ -534,6 +540,7 @@ enum class Board : uint8_t {
   MetalioEInk4Plus,  // ESP32-S31, E0470A14-AF 1216x684 raw parallel + TPS65185, FT6336U, TCA9555
   ReadPico,
   SeeedE1001,   // Seeed reTerminal E1001: ESP32-S3, UC8179 7.5" 800x480 SPI panel, 3 keys, microSD over SPI
+  PicoInkPro,
   DeLink [[deprecated("renamed to Board::Silkscreen")]] = Silkscreen,
 };
 
@@ -1905,6 +1912,18 @@ constexpr BoardProfile METALIO_EINK4_PLUS = [] {
   return p;
 }();
 
+// EPDiy V7 with an ESP32-S31 module. The panel owns its I2C and LCD pins.
+constexpr BoardProfile PICOINK_PRO = [] {
+  BoardProfile p = {
+      Board::PicoInkPro, "picoink_pro", InputStyle::DigitalButtons, DisplayController::Epdiy,
+      1216, 684, {-1,-1,-1,-1,-1,-1,-1}, 0, {-1,-1,-1,-1,-1,false,0},
+      {-1,-1,-1,-1,-1,-1,-1,false}, -1,-1,1.0f,-1,
+      NO_TOUCH, NO_FRONTLIGHT, NO_AUDIO, NO_LEDS, NO_FLIP, NO_SDMMC, NO_GAUGE,
+      NO_MIC, NO_SENSORS, 1.2f};
+  p.layoutScale = 1.6f;
+  return p;
+}();
+
 // Read Pico: the LCD bus and CW32 power protocol are owned by BoardReadPico.
 constexpr BoardProfile READ_PICO = [] {
   BoardProfile p = {
@@ -2341,14 +2360,17 @@ constexpr uint32_t MAX_FRAMEBUFFER_BYTES = cmax(
                         cmax(FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u,
                              cmax(FREEINK_DEVICE_METALIO_EINK4 ? panelBytes(METALIO_EINK4) : 0u,
                                   cmax(FREEINK_DEVICE_PICCO ? panelBytes(PICCO) : 0u,
-                                       cmax(FREEINK_DEVICE_METALIO_EINK4_PLUS ? panelBytes(METALIO_EINK4_PLUS) : 0u,
+                                       cmax(FREEINK_DEVICE_PICOINK_PRO ? panelBytes(PICOINK_PRO) :
+                                            FREEINK_DEVICE_METALIO_EINK4_PLUS ? panelBytes(METALIO_EINK4_PLUS) : 0u,
                                             cmax(FREEINK_DEVICE_READ_PICO ? panelBytes(READ_PICO) : 0u,
                                                  FREEINK_DEVICE_E1001 ? panelBytes(SEEED_E1001) : 0u))))))))));
 
 // Compile-time default device — the profile ACTIVE starts as. With a single
 // device in the build this is the only device; with several same-MCU devices it
 // is the boot default until the consumer calls selectDevice().
-#if FREEINK_DEVICE_READ_PICO
+#if FREEINK_DEVICE_PICOINK_PRO
+constexpr BoardProfile DEFAULT_DEVICE = PICOINK_PRO;
+#elif FREEINK_DEVICE_READ_PICO
 constexpr BoardProfile DEFAULT_DEVICE = READ_PICO;
 #elif FREEINK_DEVICE_METALIO_EINK4_PLUS
 constexpr BoardProfile DEFAULT_DEVICE = METALIO_EINK4_PLUS;
@@ -2555,6 +2577,9 @@ inline bool selectDevice(Board which) {
     case Board::Picco:
       ACTIVE = PICCO;
       break;
+#endif
+#if FREEINK_DEVICE_PICOINK_PRO
+    case Board::PicoInkPro: ACTIVE = PICOINK_PRO; break;
 #endif
 #if FREEINK_DEVICE_READ_PICO
     case Board::ReadPico: ACTIVE = READ_PICO; break;
