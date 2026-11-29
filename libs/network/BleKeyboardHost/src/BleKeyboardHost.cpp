@@ -80,8 +80,8 @@ std::atomic<bool> g_endBusy{false};
 // callback. NimBLE only lets go of the client once that callback has run.
 std::atomic<bool> g_disconnectObserved{true};
 
+const char* attemptAddress() { return g_targetAddr; }
 #include "HidReportState.inc"
-
 // Report id each subscribed Input characteristic declares in its Report Reference
 // descriptor, so a report keeps its identity when its payload has no id byte.
 struct InputReportChar {
@@ -229,7 +229,21 @@ void cancelPendingConnect() {
   if (g_client->isConnected()) g_client->disconnect();
 }
 
+// Ends the attempt the connection task is making and waits, at most kTeardownConnectWaitMs, until
+// the task is idle and NimBLE has released the client: an attempt ended after its link came up
+// leaves the client disconnecting, and NimBLE refuses to connect it until then. True when it may
+// dial again.
+bool stopConnectInFlight() {
+  const uint32_t waitStart = millis();
+  while ((g_connecting || !clientReleased()) && millis() - waitStart < kTeardownConnectWaitMs) {
+    cancelPendingConnect();
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  return !g_connecting && clientReleased();
+}
+
 void doConnect(const char* addrStr, uint8_t type) {
+  g_failedAfterLink = false;
   if (!g_client) {
     self().onConnectFailed("BLE client unavailable");
     return;
@@ -263,6 +277,7 @@ void doConnect(const char* addrStr, uint8_t type) {
     }
   }
   self().setLinkPhase(BleKeyboardHost::LinkPhase::Discover);
+  g_failedAfterLink = true;  // the link is up: a failure from here counts toward the skip
   if (!hasHidService(g_client)) {
 #if FREEINK_BLE_HID_SCAN_DEBUG
     Serial.printf("[BleHid] no HID service: %s\n", addrStr);
@@ -294,6 +309,8 @@ void doConnect(const char* addrStr, uint8_t type) {
   if(address.size()==17 && address!="00:00:00:00:00:00")
     self().onLinkUp(address.c_str(),nullptr,identity.getType() & 1,addrStr);
   else self().onLinkUp(addrStr,nullptr,type);
+  // A drop during HID setup ran onLinkDown() before onLinkUp() marked the link up.
+  if (g_disconnectObserved.load()) self().onLinkDown();
 }
 
 void connTaskFn(void*) {
@@ -312,6 +329,14 @@ class ScanCB : public NimBLEScanCallbacks {
     // connect time. The name falls back to the address. Keep the callback cheap
     // so heavy logging can't choke the C3's advertisement-report queue.
     const std::string a = dev->getAddress().toString();
+    // A bonded-reconnect scan only asks whether a bond advertises: skip the name work.
+    portENTER_CRITICAL(&g_mux);
+    const bool bondedScan = g_bondedArmed;
+    portEXIT_CRITICAL(&g_mux);
+    if (bondedScan) {
+      self().onScanResultIngest(a.c_str(), nullptr, 0, dev->getAddress().getType(), false, dev->isConnectable());
+      return;
+    }
     const bool named = dev->haveName();
     const std::string nm = named ? dev->getName() : a;
     const uint8_t type = dev->getAddress().getType();
@@ -374,7 +399,7 @@ bool BleKeyboardHost::begin(const char* hostName) {
   if (g_teardownPending.load()) return false;
   g_autoReconnect = true;
   portENTER_CRITICAL(&g_mux);
-  clearSelectedPlanLocked();
+  clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
 
 #if FREEINK_BLE_HID_SCAN_DEBUG
@@ -486,7 +511,7 @@ bool BleKeyboardHost::end(uint32_t timeoutMs) {
   const uint32_t budgetMs = timeoutMs > kMaxTeardownTimeoutMs ? kMaxTeardownTimeoutMs : timeoutMs;
   const uint32_t startMs = millis();
   portENTER_CRITICAL(&g_mux);
-  clearSelectedPlanLocked();
+  clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
   if (begun_) {
     // Stopping before not-running: an observer of isRunning()/isStopping() never
@@ -542,7 +567,7 @@ bool BleKeyboardHost::end(uint32_t timeoutMs) {
   ringHead_ = 0;
   ringTail_ = 0;
   heldUsage_ = 0;
-  clearSelectedPlanLocked();
+  clearReconnectPlansLocked();
   rawHead_ = 0;
   rawTail_ = 0;
   rawCode_ = 0;
@@ -567,6 +592,16 @@ void BleKeyboardHost::poll() {
 }
 
 // --- Discovery ---------------------------------------------------------------
+void BleKeyboardHost::startBondScan() {
+  if (!clientReleased()) return;
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  // Passive: an active scan holds a scannable bond's report until its scan response.
+  scan->setActiveScan(false);
+  scan->setDuplicateFilter(1);  // one report per advertiser and 5 s scan
+  scan->start(kBondedScanMs, false, true);
+  scanning_ = scan->isScanning();
+}
+
 void BleKeyboardHost::startScan(uint32_t ms) {
   if (!begun_) {
 #if FREEINK_BLE_HID_SCAN_DEBUG
@@ -585,10 +620,13 @@ void BleKeyboardHost::startScan(uint32_t ms) {
     }
   }
   portENTER_CRITICAL(&g_mux);
+  cancelBondedLocked();  // a scan the app starts is a pairing scan
   deviceCount_ = 0;
   portEXIT_CRITICAL(&g_mux);
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->clearResults();
+  scan->setActiveScan(true);    // names ride in scan responses
+  scan->setDuplicateFilter(0);  // and in later reports of the same advertiser
 #if FREEINK_BLE_HID_SCAN_DEBUG
   Serial.printf("[BleHid] scan start: active, continuous, %lu ms wasScanning=%d\n", static_cast<unsigned long>(ms),
                 scan->isScanning() ? 1 : 0);
@@ -627,15 +665,23 @@ bool BleKeyboardHost::connect(const char* addr) { return connectInternal(addr, /
 
 bool BleKeyboardHost::armSelectedPeerReconnect(const char* addr) {
   if (!addr || strnlen(addr, sizeof(g_selectedAddr)) != sizeof(g_selectedAddr) - 1) return false;
-  if (!begun_ || !g_connTask || connected_ || g_connecting || scanning_) return false;
+  if (!begun_ || !g_connTask || connected_ || g_connecting) return false;
   bool bonded = false;
   for (uint8_t i = 0; i < bondCount_; ++i) {
     if (strncmp(bonds_[i].addr, addr, sizeof(bonds_[i].addr)) == 0) bonded = true;
   }
   if (!bonded) return false;
+  // The bonded pick's own scan does not refuse the plan: it gives way. The app's scan does.
+  portENTER_CRITICAL(&g_mux);
+  const bool bondedScan = g_bondedArmed;
+  cancelBondedLocked();
+  portEXIT_CRITICAL(&g_mux);
+  if (bondedScan) stopScan();
+  if (scanning_) return false;
   portENTER_CRITICAL(&g_mux);
   const bool armed = g_selectedAddr[0] == '\0';
   if (armed) {
+    cancelBondedLocked();
     memcpy(g_selectedAddr, addr, sizeof(g_selectedAddr));
     g_selectedAttemptsLeft = kSelectedReconnectAttempts;
     g_selectedStartedMs = millis();
@@ -646,10 +692,13 @@ bool BleKeyboardHost::armSelectedPeerReconnect(const char* addr) {
 }
 
 bool BleKeyboardHost::connectInternal(const char* addr, const bool explicitRequest) {
-  if (!begun_ || !addr || g_connecting) return false;
+  if (!begun_ || !addr) return false;
+  // The app's own request ends an automatic attempt still dialling, as a pairing scan does.
+  if (explicitRequest && g_connecting && !stopConnectInFlight()) return false;
+  if (!begun_ || !g_connTask || g_connecting) return false;  // end() may have run during the wait
   if (explicitRequest) {
     portENTER_CRITICAL(&g_mux);
-    clearSelectedPlanLocked();
+    clearReconnectPlansLocked();
     g_autoReconnect = true;
     portEXIT_CRITICAL(&g_mux);
   }
@@ -671,6 +720,20 @@ bool BleKeyboardHost::connectInternal(const char* addr, const bool explicitReque
     }
   }
 
+  if (!explicitRequest) {
+    // poll() copied the pick outside the lock: a drop, a failure or forget() may have cleared it since.
+    portENTER_CRITICAL(&g_mux);
+    const bool bonded = g_bondedArmed;
+    const bool stillPicked =
+        bonded && g_candidateReady && !connected_ && strncmp(g_candidateAddr, addr, sizeof(g_candidateAddr)) == 0;
+    if (stillPicked) {
+      type = g_candidateType;
+      knownType = true;
+    }
+    portEXIT_CRITICAL(&g_mux);
+    if (bonded && !stillPicked) return false;
+  }
+
   strncpy(g_targetAddr, addr, sizeof(g_targetAddr) - 1);
   g_targetAddr[sizeof(g_targetAddr) - 1] = '\0';
   g_targetType = type;
@@ -687,8 +750,10 @@ bool BleKeyboardHost::connectInternal(const char* addr, const bool explicitReque
 void BleKeyboardHost::disconnect() {
   g_autoReconnect = false;
   portENTER_CRITICAL(&g_mux);
-  clearSelectedPlanLocked();
+  const bool bondedScan = g_bondedArmed;
+  clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
+  if (bondedScan) stopScan();
   if (g_client && g_client->isConnected()) g_client->disconnect();
 }
 
@@ -703,11 +768,18 @@ void BleKeyboardHost::forget(const char* addr) {
   for (uint8_t i = 0; i < bondCount_; ++i) {
     if (strncmp(bonds_[i].addr, addr, sizeof(bonds_[i].addr)) != 0) continue;
     NimBLEDevice::deleteBond(NimBLEAddress(std::string(bonds_[i].addr), bonds_[i].addrType));
+    // Under the lock, for the bonded scan's reads on the NimBLE task. onLinkUp() adds
+    // bonds outside it; the scan skips the table while a connect is in progress.
     portENTER_CRITICAL(&g_mux);
-    if (strncmp(g_selectedAddr, addr, sizeof(g_selectedAddr)) == 0) clearSelectedPlanLocked();
-    portEXIT_CRITICAL(&g_mux);
+    if (strncmp(g_selectedAddr, addr, sizeof(g_selectedAddr)) == 0) clearReconnectPlansLocked();
+    if (strncmp(g_candidateAddr, addr, sizeof(g_candidateAddr)) == 0) clearCandidateLocked();
+    if (strncmp(g_priorityAddr, addr, sizeof(g_priorityAddr)) == 0) {
+      g_priorityAddr[0] = '\0';
+      g_pickPolicy = PickPolicy::First;
+    }
     for (uint8_t j = i + 1; j < bondCount_; ++j) bonds_[j - 1] = bonds_[j];
     bondCount_--;
+    portEXIT_CRITICAL(&g_mux);
     persistBonds();
     return;
   }
@@ -735,6 +807,7 @@ void BleKeyboardHost::releaseScanResults() {}
 bool BleKeyboardHost::connect(const char*) { return false; }
 bool BleKeyboardHost::armSelectedPeerReconnect(const char*) { return false; }
 bool BleKeyboardHost::connectOnly(const char*) { return false; }
+bool BleKeyboardHost::armBondedReconnect(PickPolicy, const char*) { return false; }
 void BleKeyboardHost::disconnect() {}
 const PairedHidDevice& BleKeyboardHost::paired(uint8_t) const {
   static const PairedHidDevice kEmpty{};
@@ -759,6 +832,7 @@ bool BleKeyboardHost::takePairingPasskey(uint32_t&) { return false; }
 void BleKeyboardHost::enqueue(const KeyEvent&) {}
 void BleKeyboardHost::emitUsage(uint8_t, uint8_t) {}
 void BleKeyboardHost::persistBonds() {}
+bool BleKeyboardHost::firstSavedBond(PairedHidDevice&) { return false; }
 void BleKeyboardHost::loadBonds() {}
 
 }  // namespace freeink

@@ -60,6 +60,7 @@ struct esp_ble_gattc_cb_param_t {
  struct{uint8_t remote_bda[6]{};}srvc_chg;
 };
 constexpr int BLE_ADDR_TYPE_PUBLIC=0;
+constexpr int BLE_SCAN_DUPLICATE_ENABLE=1, BLE_SCAN_TYPE_PASSIVE=0;
 constexpr int BLE_SCAN_DUPLICATE_DISABLE=257;
 constexpr int BLE_SCAN_FILTER_ALLOW_ALL=258;
 constexpr int BLE_SCAN_TYPE_ACTIVE=259;

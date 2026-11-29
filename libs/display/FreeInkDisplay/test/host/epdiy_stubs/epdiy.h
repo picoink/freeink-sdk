@@ -18,6 +18,8 @@ inline std::mutex mutex;
 inline std::condition_variable cv;
 inline bool blocked = false, entered = false;
 inline std::atomic<unsigned> calls{0}, clears{0}, inits{0}, deinits{0};
+inline std::atomic<bool> powered{false}, powerGood{true};
+inline std::atomic<unsigned> coldStarts{0};
 inline std::atomic<int> lastMode{0}, lastKind{0};
 inline std::atomic<bool> fail{false};
 inline const EpdWaveform* lastWaveform = nullptr;
@@ -42,8 +44,8 @@ inline void epd_set_vcom(uint16_t) {}
 inline void epd_set_rotation(int) {}
 inline EpdiyHighlevelState epd_hl_init(const EpdWaveform* wf) { return {panel::framebuffer.data(),wf}; }
 inline uint8_t* epd_hl_get_framebuffer(EpdiyHighlevelState* state) { return state->front_fb; }
-inline void epd_poweron() {}
-inline void epd_poweroff() {}
+inline void epd_poweron() { if (!panel::powered.exchange(true)) ++panel::coldStarts; }
+inline void epd_poweroff() { panel::powered = false; }
 inline EpdDrawError epd_clear_checked() { ++panel::clears; return EPD_DRAW_SUCCESS; }
 inline EpdDrawError epd_hl_update_screen_from_white(EpdiyHighlevelState* s, EpdDrawMode mode, int) { panel::lastWaveform=s->waveform; return panel::refresh(0, mode); }
 inline EpdDrawError epd_hl_update_screen_full(EpdiyHighlevelState* s, EpdDrawMode mode, int) { panel::lastWaveform=s->waveform; return panel::refresh(1, mode); }

@@ -355,6 +355,29 @@ void BleKeyboardHost::ingestRawEdge(const uint8_t* data, size_t len, const uint3
 void BleKeyboardHost::onScanResultIngest(const char* addr, const char* name, int rssi, uint8_t type, bool hid,
                                          bool connectable) {
   if (!addr) return;
+  portENTER_CRITICAL(&g_mux);
+  if (g_bondedArmed) {
+    // Only a bond that can take a connection counts; nothing enters the device list.
+    for (uint8_t i = 0; connectable && !connected_ && !g_connecting && i < bondCount_; ++i) {
+      if (strncmp(bonds_[i].addr, addr, sizeof(bonds_[i].addr)) != 0) continue;
+      const bool failedOne = g_failedAddr[0] && strncmp(g_failedAddr, addr, sizeof(g_failedAddr)) == 0;
+      if (g_failedAddr[0] && !failedOne) g_otherBondHeard = true;
+      if (failedOne && g_failedCount >= kBondedFailLimit && g_otherBondHeard) break;
+      const bool priority =
+          g_pickPolicy == PickPolicy::Priority && strncmp(g_priorityAddr, addr, sizeof(g_priorityAddr)) == 0;
+      if (!g_candidateAddr[0] || (priority && !g_candidateReady)) {
+        memcpy(g_candidateAddr, bonds_[i].addr, sizeof(g_candidateAddr));
+        g_candidateType = type;
+        g_candidateFirstMs = millis();
+        g_candidateReady = g_pickPolicy == PickPolicy::First || priority;
+      }
+      break;
+    }
+    portEXIT_CRITICAL(&g_mux);
+    return;
+  }
+  portEXIT_CRITICAL(&g_mux);
+  if (!name) return;  // a bonded-scan report that arrived after the pick was cancelled
   // A "real" name (not the address fallback) should never be downgraded back to
   // the address on a later primary-only advertisement.
   const bool realName = name && name[0] && strcmp(name, addr) != 0;
@@ -513,6 +536,10 @@ void BleKeyboardHost::onLinkDown() {
     g_selectedStartedMs = millis();
     g_lastReconnectMs = g_selectedStartedMs;
   }
+  if (g_bondedArmed) {
+    clearCandidateLocked();
+    if (connected_) openBondedWindowLocked();  // a drop opens a fresh scan window
+  }
   connected_ = false;
   connecting_ = false;
   connAddr_[0] = connVia_[0] = '\0';
@@ -537,7 +564,16 @@ void BleKeyboardHost::onConnectFailed(const char* reason) {
   connectFailure_[sizeof(connectFailure_) - 1] = '\0';
   connectFailed_ = true;
   heldUsage_ = 0;
-  if (g_selectedAddr[0]) g_lastReconnectMs = millis();  // the next attempt waits from the failure
+  if (g_selectedAddr[0] || g_bondedArmed) g_lastReconnectMs = millis();  // the next attempt waits from the failure
+  if (g_bondedArmed && g_failedAfterLink) {
+    if (strncmp(g_failedAddr, attemptAddress(), sizeof(g_failedAddr)) == 0) {
+      ++g_failedCount;
+    } else {
+      memcpy(g_failedAddr, attemptAddress(), sizeof(g_failedAddr));
+      g_failedCount = 1;
+    }
+  }
+  if (g_bondedArmed) clearCandidateLocked();
   portEXIT_CRITICAL(&g_mux);
 }
 
@@ -575,6 +611,13 @@ bool BleKeyboardHost::takePairingPasskey(uint32_t& out) {
 }
 
 // --- NVS persistence ---------------------------------------------------------
+bool BleKeyboardHost::firstSavedBond(PairedHidDevice& out) {
+  if (!begun_) loadBonds();  // the table in flash; begin() loads it again
+  if (bondCount_ == 0 || bonds_[0].addr[0] == '\0') return false;
+  out = bonds_[0];
+  return true;
+}
+
 void BleKeyboardHost::loadBonds() {
   Preferences p;
   if (!p.begin("freeink-hid", true)) return;
@@ -602,12 +645,35 @@ void BleKeyboardHost::persistBonds() {
 
 
 
+bool BleKeyboardHost::armBondedReconnect(const PickPolicy policy, const char* priorityAddr) {
+  if (!begun_ || isStopping()) return false;
+  portENTER_CRITICAL(&g_mux);
+  bool bondedPriority = false;
+  for (uint8_t i = 0; policy == PickPolicy::Priority && priorityAddr && i < bondCount_; ++i) {
+    if (strncmp(bonds_[i].addr, priorityAddr, sizeof(bonds_[i].addr)) == 0) bondedPriority = true;
+  }
+  if (bondCount_ == 0 || (scanning_ && !g_bondedArmed)) {  // nothing to find, or the app's own scan
+    portEXIT_CRITICAL(&g_mux);
+    return false;
+  }
+  clearReconnectPlansLocked();
+  g_bondedArmed = true;
+  g_pickPolicy = bondedPriority ? PickPolicy::Priority : PickPolicy::First;
+  if (bondedPriority) memcpy(g_priorityAddr, priorityAddr, sizeof(g_priorityAddr) - 1);
+  openBondedWindowLocked();
+  g_lastReconnectMs = g_bondedStartedMs - kReconnectBackoffMs;  // the first pick connects at once
+  portEXIT_CRITICAL(&g_mux);
+  return true;
+}
+
 bool BleKeyboardHost::connectOnly(const char* addr) {
   if (!addr || !addr[0]) return false;
   portENTER_CRITICAL(&g_mux);
   g_autoReconnect = false;
-  clearSelectedPlanLocked();
+  const bool stopBondScan = g_bondedArmed;
+  clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
+  if (stopBondScan) stopScan();
   if (!connectInternal(addr, false)) return false;
   portENTER_CRITICAL(&g_mux);
   snprintf(g_selectedAddr, sizeof(g_selectedAddr), "%s", addr);

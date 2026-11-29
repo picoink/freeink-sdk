@@ -2,14 +2,18 @@
 
 #if FREEINK_CAP_USB_MSC
 
-#include <Arduino.h>
 #include <USB.h>
 #include <USBMSC.h>
-#if CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <MetalioEInk4PlusUsbRoute.h>
+#elif CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
+#include <Arduino.h>
 #include <hal/usb_serial_jtag_ll.h>
 #endif
 #include <esp_heap_caps.h>
 
+#include <device/usbd_pvt.h>
+#include <condition_variable>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -24,6 +28,7 @@ namespace freeink {
 namespace {
 
 USBMSC gMsc;
+std::mutex gSessionMutex;  // Serialize begin/end across instances.
 std::mutex gIoMutex;
 std::atomic<bool> gAccepting{false};
 std::atomic<UsbMassStorage*> gOwner{nullptr};
@@ -39,11 +44,7 @@ void mountedEvent(void*,esp_event_base_t,int32_t,void*) {
 
 void routeStorage(bool active) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // The two PHYs share one cable. Expose a disconnected bus between device
-  // identities so the host hub can debounce detach before enumerating again.
-  if (!active) delay(250);
-  pinMode(36, OUTPUT); digitalWrite(36, active ? LOW : HIGH);
-  if (active) delay(250);
+  metalio_plus::routeUsbStorage(active);
 #elif CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE
   // Hardware CDC and OTG share the internal FS PHY. Give the host a detach
   // interval before changing the identity on the same connector.
@@ -144,6 +145,10 @@ int32_t mscWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsiz
     }
   }
 
+  if (!dev->syncDevice()) {
+    owner->markIoError();
+    return -1;
+  }
   if (owner) owner->markAccessed();
   return static_cast<int32_t>(bufsize);
 }
@@ -162,77 +167,122 @@ bool mscStartStop(uint8_t /*power_condition*/, bool start, bool load_eject) {
   return true;
 }
 
+// Arduino's SCSI dispatcher reads LUN fields outside gIoMutex. Change them on
+// the USB task while detached, and wait there for previously dispatched work.
+struct MediaChange {
+  uint32_t sectors;
+  uint16_t size;
+  std::mutex mutex;
+  std::condition_variable done;
+  bool applied = false;
+  bool ok = false;
+};
+
+void applyMedia(void* arg) {
+  auto& change = *static_cast<MediaChange*>(arg);
+  std::lock_guard<std::mutex> lock(change.mutex);
+  static bool installed = false;
+  if (!installed) {
+    gMsc.vendorID("FreeInk");
+    gMsc.productID("PicoInk Storage");
+    gMsc.productRevision("1.0");
+    gMsc.isWritable(true);
+    gMsc.onStartStop(mscStartStop);
+    gMsc.onRead(mscRead);
+    gMsc.onWrite(mscWrite);
+    installed = true;
+  }
+  change.ok = !change.sectors || gMsc.begin(change.sectors, change.size);
+  gMsc.mediaPresent(change.sectors && change.ok);
+  change.applied = true;
+  change.done.notify_one();
+}
+
+bool setMedia(uint32_t sectors, uint16_t size) {
+  MediaChange change{};
+  change.sectors = sectors;
+  change.size = size;
+  std::unique_lock<std::mutex> lock(change.mutex);
+  usbd_defer_func(applyMedia, &change, false);
+  change.done.wait(lock, [&] { return change.applied; });
+  return change.ok;
+}
 }  // namespace
 
 bool UsbMassStorage::begin(FsBlockDeviceInterface* dev, uint16_t sectorSize) {
-  std::lock_guard<std::mutex> lock(gIoMutex);
-  if (_active || gOwner.load() || !dev || dev->sectorCount() == 0 ||
-      (sectorSize != 512 && sectorSize != 4096)) return false;
-  gSectorScratch=static_cast<uint8_t*>(heap_caps_malloc(sectorSize,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
-  if(!gSectorScratch)return false;
-  gBlockSize = sectorSize;
+  std::lock_guard<std::mutex> session(gSessionMutex);
+  if (_active || gOwner.load() || !dev || (sectorSize != 512 && sectorSize != 4096)) return false;
+  const uint32_t sectors = dev->sectorCount();
+  if (!sectors) return false;
+  auto* scratch = static_cast<uint8_t*>(heap_caps_malloc(sectorSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (!scratch) return false;
   if (!gEventsRegistered) {
-    USB.onEvent(ARDUINO_USB_STARTED_EVENT,mountedEvent);
-    gEventsRegistered=true;
-  }
-
-  gDev.store(dev);
-  gOwner.store(this);
-  _state.store(UsbMassStorageState::WaitingForHost);
-  _hostSeen.store(false);
-  gMsc.vendorID("FreeInk");
-  gMsc.productID("PicoInk Storage");
-  gMsc.productRevision("1.0");
-  gMsc.mediaPresent(true);
-  gMsc.isWritable(true);
-  gMsc.onStartStop(mscStartStop);
-  gMsc.onRead(mscRead);
-  gMsc.onWrite(mscWrite);
-  if (!gMsc.begin(dev->sectorCount(), gBlockSize)) {
-    heap_caps_free(gSectorScratch);gSectorScratch=nullptr;
-    gMsc.mediaPresent(false);
-    gOwner.store(nullptr);
-    gDev.store(nullptr);
-    _state.store(UsbMassStorageState::Idle);
-    return false;
+    USB.onEvent(ARDUINO_USB_STARTED_EVENT, mountedEvent);
+    gEventsRegistered = true;
   }
   if (!USB.begin()) {
     routeStorage(false);
-    heap_caps_free(gSectorScratch);gSectorScratch=nullptr;
-    gMsc.mediaPresent(false);
-    gOwner.store(nullptr);
-    gDev.store(nullptr);
-    _state.store(UsbMassStorageState::Idle);
+    heap_caps_free(scratch);
     return false;
   }
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS || (CONFIG_IDF_TARGET_ESP32S3 && ARDUINO_USB_MODE)
   tud_disconnect();
-#endif
+  if (!setMedia(sectors, sectorSize)) {
+    routeStorage(false);
+    heap_caps_free(scratch);
+    return false;
+  }
   routeStorage(true);
-  _active = true;
-  gAccepting.store(true);
-  tud_connect();  // Reconnect when re-entering MSC after a prior session.
-  return true;
+  {
+    std::lock_guard<std::mutex> lock(gIoMutex);
+    gSectorScratch = scratch;
+    gBlockSize = sectorSize;
+    gDev.store(dev);
+    gOwner.store(this);
+    _state.store(UsbMassStorageState::WaitingForHost);
+    _hostSeen.store(false);
+    _active = true;
+    gAccepting.store(true);
+  }
+  if (tud_connect()) return true;
+  gAccepting.store(false);
+  setMedia(0, 0);
+  {
+    std::lock_guard<std::mutex> lock(gIoMutex);
+    gOwner.store(nullptr);
+    gDev.store(nullptr);
+    _active = false;
+    heap_caps_free(gSectorScratch);
+    gSectorScratch = nullptr;
+  }
+  routeStorage(false);
+  return false;
 }
 
-void UsbMassStorage::end() {
-  if (!_active) return;
-  // Block new callbacks first, then wait for the actual in-flight block I/O.
-  // tud_mounted()==false alone is NOT an acknowledgement from a callback.
+bool UsbMassStorage::end() {
+  std::lock_guard<std::mutex> session(gSessionMutex);
+  if (!_active) return true;
   gAccepting.store(false);
   tud_disconnect();
-  std::lock_guard<std::mutex> lock(gIoMutex);
-  if (auto* const dev = gDev.load()) dev->syncDevice();
-  gMsc.mediaPresent(false);
-  _active = false;
-  gOwner.store(nullptr);
-  gDev.store(nullptr);
-  heap_caps_free(gSectorScratch);gSectorScratch=nullptr;
-  // Keep the statically registered LUN and function pointers alive. Arduino's
-  // end() clears them without synchronizing with TinyUSB's SCSI dispatcher.
-  _state.store(UsbMassStorageState::Idle);
-  _hostSeen.store(false);
-  routeStorage(false); // Restore debug only after in-flight storage I/O drains.
+  {
+    std::lock_guard<std::mutex> lock(gIoMutex);
+    if (!gDev.load()->syncDevice()) {
+      markIoError();
+      return false;
+    }
+  }
+  setMedia(0, 0);
+  {
+    std::lock_guard<std::mutex> lock(gIoMutex);
+    _active = false;
+    gOwner.store(nullptr);
+    gDev.store(nullptr);
+    heap_caps_free(gSectorScratch);
+    gSectorScratch = nullptr;
+    _state.store(UsbMassStorageState::Idle);
+    _hostSeen.store(false);
+  }
+  routeStorage(false);
+  return true;
 }
 
 UsbMassStorageState UsbMassStorage::state() const {
@@ -261,7 +311,12 @@ bool UsbMassStorage::hostConnected() const {
   return current == UsbMassStorageState::Connected || current == UsbMassStorageState::Accessed;
 }
 
-bool UsbMassStorage::disconnectHost() const { return _active && tud_disconnect(); }
+bool UsbMassStorage::disconnectHost() const {
+  std::lock_guard<std::mutex> session(gSessionMutex);
+  if (!_active) return false;
+  gAccepting.store(false);
+  return tud_disconnect();
+}
 
 bool UsbMassStorage::hostSuspended() const { return _active && tud_mounted() && tud_suspended(); }
 
@@ -282,6 +337,7 @@ void UsbMassStorage::markAccessed() const {
 void UsbMassStorage::markEjected() const { _state.store(UsbMassStorageState::Ejected); }
 
 void UsbMassStorage::markIoError() const {
+  gAccepting.store(false);
   _hostSeen.store(true);
   _state.store(UsbMassStorageState::IoError);
 }

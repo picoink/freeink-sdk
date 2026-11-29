@@ -6,10 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "esp_heap_caps.h"
-
 #include "driver/gpio.h"
 #include "driver/sdmmc_host.h"
+#include "esp_heap_caps.h"
 #include "sdmmc_cmd.h"
 
 namespace freeink {
@@ -28,6 +27,8 @@ esp_err_t checkedTransaction(int slot, sdmmc_command_t* command) {
 #endif
 
 bool SdmmcBlockDevice::begin(const BoardConfig::SdmmcPins& pins) {
+  _readError = false;
+  _beginError = BeginError::Unknown;
   if (pins.busWidth == 0) return false;
   if (_card) return true;
   // The sleep path may hold the bus pads (Picco); a held pad ignores the slot setup.
@@ -53,8 +54,9 @@ bool SdmmcBlockDevice::begin(const BoardConfig::SdmmcPins& pins) {
       return false;
     }
     delay(1);
-    if (Serial) Serial.printf("[%lu] [SD] Metalio DAT3/CD GPIO46=%d (expected 1)\n", millis(),
-                              gpio_get_level(static_cast<gpio_num_t>(metalio::SD_DAT3_GPIO)));
+    if (Serial)
+      Serial.printf("[%lu] [SD] Metalio DAT3/CD GPIO46=%d (expected 1)\n", millis(),
+                    gpio_get_level(static_cast<gpio_num_t>(metalio::SD_DAT3_GPIO)));
   }
 #endif
 
@@ -127,6 +129,7 @@ bool SdmmcBlockDevice::begin(const BoardConfig::SdmmcPins& pins) {
   // 0x107; validating a real read here means _card is only published once genuine
   // block I/O works, and the gate is left in the exact LOW state that read succeeded under.
   esp_err_t mountErr = ESP_FAIL;
+  bool lastFailureWasCardInit = false;
   for (int attempt = 0; attempt < 4; attempt++) {
     if (sdPwr >= 0 && BoardConfig::ACTIVE.sd.powerCycleOnMount) {
       digitalWrite(sdPwr, HIGH);
@@ -144,16 +147,18 @@ bool SdmmcBlockDevice::begin(const BoardConfig::SdmmcPins& pins) {
     if (e != ESP_OK && card->csd.capacity == 0) {
 #endif
       mountErr = e;  // initialization failed; retry before publishing the card
+      lastFailureWasCardInit = true;
       continue;
     }
     // CSD is valid (capacity known); prove real block I/O before committing.
     e = sdmmc_read_sectors(card, _dmaBuffer, 0, 1);
     mountErr = e;
+    lastFailureWasCardInit = false;
     if (e == ESP_OK) break;
   }
   if (mountErr != ESP_OK) {
-    if (Serial)
-      Serial.printf("[%lu] [SD] SDMMC mount failed after retries: %s\n", millis(), esp_err_to_name(mountErr));
+    _beginError = lastFailureWasCardInit ? BeginError::CardNotDetected : BeginError::CardCommunicationFailure;
+    if (Serial) Serial.printf("[%lu] [SD] SDMMC mount failed after retries: %s\n", millis(), esp_err_to_name(mountErr));
     heap_caps_free(_dmaBuffer);
     _dmaBuffer = nullptr;
     free(card);
@@ -186,7 +191,10 @@ bool SdmmcBlockDevice::readSectors(Sector_t sector, uint8_t* dst, size_t ns) {
   while (ns > 0) {
     const size_t count = ns > kMaxTransferSectors ? kMaxTransferSectors : ns;
     const size_t bytes = count * kSectorSize;
-    if (sdmmc_read_sectors(static_cast<sdmmc_card_t*>(_card), _dmaBuffer, sector, count) != ESP_OK) return false;
+    if (sdmmc_read_sectors(static_cast<sdmmc_card_t*>(_card), _dmaBuffer, sector, count) != ESP_OK) {
+      _readError = true;
+      return false;
+    }
     memcpy(dst, _dmaBuffer, bytes);
     sector += count;
     dst += bytes;

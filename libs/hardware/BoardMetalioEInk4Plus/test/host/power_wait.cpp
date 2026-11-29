@@ -16,5 +16,17 @@ int main() {
   now=UINT32_MAX-10;const auto start=now;
   assert(waitTpsReady(clock,delay,[&]{return uint32_t(now-start)>=24;},200));
   assert(uint32_t(now-start)==24);
+  unsigned starts=0, discharges=0, waits=0;
+  bool good=true, startupOk=true;
+  auto power=[&](bool held) {
+    return freeink::metalio::ensurePanelPower(held, [&] { return good; },
+        [&] { assert(waits == discharges); ++starts; return startupOk; }, [&] { ++discharges; },
+        [&](uint32_t ms) { assert(ms==100); ++waits; });
+  };
+  assert(power(false) && power(true) && starts==1 && discharges==0);
+  good=false;
+  assert(power(true) && starts==2 && discharges==1);
+  startupOk=false;
+  assert(!power(true) && starts==6 && discharges==6 && waits==6);
   puts("TPS65185 startup: minimum I2C delay, NACK retry, power-good deadline and timer wrap passed");
 }

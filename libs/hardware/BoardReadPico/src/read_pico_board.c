@@ -465,7 +465,8 @@ void read_pico_peripherals_begin(void) {
     if (!calibrated) ESP_LOGE(TAG, "Factory VCOM unavailable; panel rails disabled");
 }
 
-static void board_init(uint32_t epd_row_width) {
+static void board_init(uint32_t epd_row_width, const EpdInitConfig* config) {
+    (void)config;  // The board owns its peripheral I2C bus.
     read_pico_peripherals_begin();
     const EpdDisplay_t* display = epd_get_display();
     const int init_pclk_mhz = display->bus_speed * 8 / display->bus_width;

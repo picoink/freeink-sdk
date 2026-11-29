@@ -1,14 +1,21 @@
 #pragma once
-#include <cstdint>
-inline constexpr int OUTPUT=1, LOW=0, HIGH=1;
-inline int usbRoute=HIGH;
-inline bool usbPullup=false;
-inline unsigned detachedMs=0;
-inline bool settledStorageRoute=false;
-inline void pinMode(int,int) {}
-inline void delay(unsigned ms) { if (!usbPullup && usbRoute==LOW) detachedMs+=ms; }
-inline void digitalWrite(int,int value) {
-  if (value==HIGH) settledStorageRoute=!usbPullup && detachedMs>=100;
-  usbRoute=value;
-  detachedMs=0;
-}
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <string>
+
+struct FakeSerial {
+  std::string output;
+  explicit operator bool() const { return true; }
+  int printf(const char* format, ...) {
+    char buffer[256];
+    va_list args;
+    va_start(args, format);
+    const int size = std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    if (size > 0) output.append(buffer, std::min(static_cast<size_t>(size), sizeof(buffer) - 1));
+    return size;
+  }
+};
+inline FakeSerial Serial;

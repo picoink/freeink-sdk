@@ -33,6 +33,7 @@ uint16_t connection = kNoConnection, serviceStart = 0, serviceEnd = 0,
          mapHandle = 0, protocolHandle = 0;
 esp_bd_addr_t peer{};
 char peerText[18]{};
+const char* attemptAddress() { return peerText; }
 uint8_t peerType = 0;
 bool bondRemovalPending = false;
 uint8_t removingPeer[6]{};
@@ -461,7 +462,7 @@ bool BleKeyboardHost::begin(const char *) {
   begun_ = true;
   accepting = true;
   g_autoReconnect = true;
-  clearSelectedPlanLocked();
+  clearReconnectPlansLocked();
   loadBonds();
   uint8_t auth = ESP_LE_AUTH_BOND, io = ESP_IO_CAP_OUT,
           key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
@@ -496,7 +497,7 @@ bool BleKeyboardHost::end(uint32_t timeoutMs) {
   stopping = true;
   begun_ = false;
   g_autoReconnect = false;
-  clearSelectedPlanLocked();
+  clearReconnectPlansLocked();
   const auto start = millis();
   do {
     stopScan();
@@ -621,6 +622,7 @@ void BleKeyboardHost::poll() {
         onConnectFailed("HID connection failed");
         break;
       }
+      g_failedAfterLink = true;
       connection = e.conn;
       if (stopping || cancelled) {
         closeLink();
@@ -812,23 +814,30 @@ void BleKeyboardHost::poll() {
     fail("HID connection timed out");
 #include "HidHostPoll.inc"
 }
+static bool configureScan(uint32_t ms, bool passive) {
+  esp_ble_ext_scan_params_t p{};
+  p.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
+  p.filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
+  p.scan_duplicate = passive ? BLE_SCAN_DUPLICATE_ENABLE : BLE_SCAN_DUPLICATE_DISABLE;
+  p.cfg_mask =
+      ESP_BLE_GAP_EXT_SCAN_CFG_UNCODE_MASK | ESP_BLE_GAP_EXT_SCAN_CFG_CODE_MASK;
+  p.uncoded_cfg = {passive ? BLE_SCAN_TYPE_PASSIVE : BLE_SCAN_TYPE_ACTIVE, 160, 160};
+  p.coded_cfg = p.uncoded_cfg;
+  scanDuration = std::max<uint32_t>(1000, std::min<uint32_t>(30000, ms));
+  return scanConfigPending = esp_ble_gap_set_ext_scan_params(&p) == ESP_OK;
+}
+void BleKeyboardHost::startBondScan() {
+  if (!scanActive && !scanConfigPending && !scanStartPending && !scanStopPending)
+    scanning_ = configureScan(kBondedScanMs, true);
+}
 void BleKeyboardHost::startScan(uint32_t ms) {
   if (!begun_ || stopping || scanning_ || g_connecting ||
       scanActive || scanConfigPending || scanStartPending)
     return;
   g_autoReconnect = false;
-  if(!connected_)clearSelectedPlanLocked();
+  if(!connected_)clearReconnectPlansLocked();
   deviceCount_ = 0;
-  esp_ble_ext_scan_params_t p{};
-  p.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
-  p.filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
-  p.scan_duplicate = BLE_SCAN_DUPLICATE_DISABLE;
-  p.cfg_mask =
-      ESP_BLE_GAP_EXT_SCAN_CFG_UNCODE_MASK | ESP_BLE_GAP_EXT_SCAN_CFG_CODE_MASK;
-  p.uncoded_cfg = {BLE_SCAN_TYPE_ACTIVE, 160, 160};
-  p.coded_cfg = p.uncoded_cfg;
-  scanDuration = std::max<uint32_t>(1000, std::min<uint32_t>(30000, ms));
-  scanning_ = scanConfigPending = esp_ble_gap_set_ext_scan_params(&p) == ESP_OK;
+  scanning_ = configureScan(ms, false);
 }
 void BleKeyboardHost::stopScan() {
   scanning_ = false;
@@ -854,7 +863,7 @@ bool BleKeyboardHost::connectInternal(const char *addr, bool explicitRequest) {
       !parseAddress(addr, target))
     return false;
   if (explicitRequest) {
-    clearSelectedPlanLocked();
+    clearReconnectPlansLocked();
     g_autoReconnect = true;
   }
   stopScan();
@@ -865,6 +874,11 @@ bool BleKeyboardHost::connectInternal(const char *addr, bool explicitRequest) {
   for (uint8_t i = 0; i < bondCount_; ++i)
     if (!strcmp(bonds_[i].addr, addr))
       peerType = bonds_[i].addrType;
+  if (g_bondedArmed) {
+    if (!g_candidateReady || strcmp(addr, g_candidateAddr)) return false;
+    peerType = g_candidateType;
+  }
+  g_failedAfterLink = false;
   xQueueReset(dataQueue);
   memcpy(peer, target, 6);
   addressText(peer, peerText);
@@ -894,7 +908,7 @@ bool BleKeyboardHost::connectInternal(const char *addr, bool explicitRequest) {
   return openPending;
 }
 bool BleKeyboardHost::armSelectedPeerReconnect(const char *addr) {
-  if (!addr || !begun_ || stopping || connected_ || g_connecting || scanning_ ||
+  if (!addr || !begun_ || stopping || connected_ || g_connecting || (scanning_ && !g_bondedArmed) ||
       g_selectedAddr[0])
     return false;
   bool found = false;
@@ -902,6 +916,7 @@ bool BleKeyboardHost::armSelectedPeerReconnect(const char *addr) {
     found |= !strcmp(bonds_[i].addr, addr);
   if (!found)
     return false;
+  if (g_bondedArmed) { stopScan(); cancelBondedLocked(); }
   strncpy(g_selectedAddr, addr, sizeof(g_selectedAddr) - 1);
   g_selectedAttemptsLeft = kSelectedReconnectAttempts;
   g_selectedStartedMs = millis();
@@ -911,7 +926,7 @@ bool BleKeyboardHost::armSelectedPeerReconnect(const char *addr) {
 }
 void BleKeyboardHost::disconnect() {
   g_autoReconnect = false;
-  clearSelectedPlanLocked();
+  clearReconnectPlansLocked();
   closeLink();
 }
 void BleKeyboardHost::forget(const char *addr) {
@@ -921,7 +936,7 @@ void BleKeyboardHost::forget(const char *addr) {
   if (matches(a))
     disconnect();
   if (!strcmp(g_selectedAddr, addr))
-    clearSelectedPlanLocked();
+    clearReconnectPlansLocked();
   bondRemovalPending = esp_ble_remove_bond_device(a) == ESP_OK;
   if (bondRemovalPending)
     memcpy(removingPeer, a, 6);

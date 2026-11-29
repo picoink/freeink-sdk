@@ -20,6 +20,56 @@ void clearSelectedPlanLocked() {
   g_selectedAttemptsLeft = 0;
 }
 
+// armBondedReconnect(): while armed, poll() scans and connects to a bond heard
+// advertising, and only within the window from arming or from the last drop.
+// Guarded by g_mux.
+constexpr uint32_t kPriorityWaitMs = 3000;
+constexpr uint32_t kBondedScanMs = 5000;
+bool g_bondedArmed = false;
+uint32_t g_bondedStartedMs = 0;
+PickPolicy g_pickPolicy = PickPolicy::First;
+char g_priorityAddr[18] = {0};
+char g_candidateAddr[18] = {0};
+uint8_t g_candidateType = 0;
+uint32_t g_candidateFirstMs = 0;
+bool g_candidateReady = false;
+// A bond whose link came up and then failed this many times in a row is not picked
+// again until the window reopens, once another bond has been heard, so it cannot
+// starve a remote that works. With no other bond around it keeps its turns.
+constexpr uint8_t kBondedFailLimit = 2;
+char g_failedAddr[18] = {0};
+uint8_t g_failedCount = 0;
+bool g_otherBondHeard = false;
+// The connect being made got a link before it failed (service, pairing or HID setup).
+// A connect timeout does not count: the remote may only be waking. Connection task only.
+bool g_failedAfterLink = false;
+
+void clearCandidateLocked() {
+  g_candidateAddr[0] = '\0';
+  g_candidateReady = false;
+}
+
+// Caller holds g_mux. A new scan window: every bond gets its turns again.
+void openBondedWindowLocked() {
+  g_bondedStartedMs = millis();
+  g_failedAddr[0] = '\0';
+  g_failedCount = 0;
+  g_otherBondHeard = false;
+}
+
+// Caller holds g_mux.
+void cancelBondedLocked() {
+  g_bondedArmed = false;
+  g_priorityAddr[0] = '\0';
+  clearCandidateLocked();
+}
+
+// Caller holds g_mux.
+void clearReconnectPlansLocked() {
+  clearSelectedPlanLocked();
+  cancelBondedLocked();
+}
+
 // HID Report Map hints (parsed once per connection in setupHid). Many BLE
 // page-turner remotes are NOT plain boot keyboards: they place their code on the
 // Consumer Control page (0x0C) or at a non-standard byte offset. These hints, plus

@@ -159,6 +159,41 @@ int main() {
     assert(driver.lastRefreshMetrics().clean);
     for(unsigned i=0;i<64;++i)assert(panel::framebuffer[i]==uint8_t(2*i%16 | ((2*i+1)%16)<<4));
   }
+  {
+    EpdiyConfig config = testConfig();
+    config.railsIdleMs = kReadingRailsIdleMs;
+    config.railsReady = [] { return panel::powerGood.load(); };
+    EpdiyDriver driver(config);
+    driver.begin(bus);
+    auto& task = *tasks.back();
+    const auto starts = panel::coldStarts.load();
+    auto draw = [&] {
+      driver.displayStart(bus, frame.data(), nullptr, RefreshMode::Fast, false);
+      driver.displayFinish(bus, nullptr);
+    };
+    draw();
+    waitForDeadline(task, 8000);
+    advanceClock(task, 7999);
+    draw();
+    waitForDeadline(task, 15999);
+    advanceClock(task, 7999);
+    assert(panel::powered && panel::coldStarts == starts + 1);
+    advanceClock(task, 1);
+    waitForDeadline(task, UINT64_MAX);
+    assert(!panel::powered);
+    draw();
+    assert(panel::powered && panel::coldStarts == starts + 2);
+    panel::powerGood = false;
+    const auto calls = panel::calls.load();
+    draw();
+    assert(!driver.lastRefreshSucceeded() && !panel::powered && panel::calls == calls);
+    panel::powerGood = true;
+    driver.requestResync();
+    draw();
+    assert(panel::powered);
+    driver.deepSleep(bus);
+    assert(!panel::powered);
+  }
   joinTasks();
   failTaskAllocation = true;
   {

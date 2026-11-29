@@ -1,5 +1,3 @@
 #pragma once
+#include <cstdint>
 #define FREEINK_CAP_USB_MSC 1
-#ifndef FREEINK_DEVICE_METALIO_EINK4_PLUS
-#define FREEINK_DEVICE_METALIO_EINK4_PLUS 0
-#endif
