@@ -469,12 +469,26 @@ on 2026-11-24; physical wake classification has not been validated for this chan
 ## Categorized resource admission
 
 `host_resource_governance` in the stress simulator exercises `ResourceMemory.h`:
-independent category ceilings, two-MiB physical reserve, generation-bearing
+independent category ceilings, capacity-dependent physical reserves, generation-bearing
 owners, rejected foreign release, incremental realloc/shrink, failure rollback,
 and accounting cleanup. It also occupies unclassified PSRAM directly and checks
 that managed allocations preserve the reserve without consuming internal RAM.
 The header is opt-in; consumers must migrate paired allocation/release calls and
 report unclassified heap usage until their allocation paths are covered.
+
+Optional caches use `Memory::cacheRoom(category)` to size a request, then
+allocate with `Lifetime::Cache` for an atomic admission check. The SDK counts
+physical free space, the largest contiguous block, category quotas and
+untracked PSRAM allocations. On an 8 MiB device it keeps 512 KiB for the
+system and a further 512 KiB available for active work. On 16 MiB those
+amounts are 2 MiB and 1 MiB. A successful prefetch can be promoted with
+`retainCachedResult` when a caller takes ownership.
+
+Each cache-owning thread keeps a `PressureCursor` and calls `pressureSince`
+between operations. Every subscriber observes each affected category. Release
+reproducible data on the owning thread once borrowers have finished. The host
+test runs both memory sizes, checks two independent subscribers, and exercises
+cache admission, frame promotion and foreground allocation after a refusal.
 
 ## Page-pinned glyph storage
 

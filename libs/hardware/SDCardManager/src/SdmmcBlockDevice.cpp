@@ -160,6 +160,7 @@ bool SdmmcBlockDevice::begin(const BoardConfig::SdmmcPins& pins) {
     sdmmc_host_deinit();
     return false;
   }
+  removed_ = false;
   _card = card;
   return true;
 }
@@ -215,7 +216,7 @@ bool SdmmcBlockDevice::writeSectors(Sector_t sector, const uint8_t* src, size_t 
 }
 
 Sector_t SdmmcBlockDevice::sectorCount() {
-  return _card ? static_cast<Sector_t>(static_cast<sdmmc_card_t*>(_card)->csd.capacity) : 0;
+  return _card && !removed_ ? static_cast<Sector_t>(static_cast<sdmmc_card_t*>(_card)->csd.capacity) : 0;
 }
 
 }  // namespace freeink

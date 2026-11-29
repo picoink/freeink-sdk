@@ -112,7 +112,7 @@ class NimBLERemoteService {
   friend struct fakeble::FakeState;
 };
 
-struct NimBLEConnInfo {};
+struct NimBLEConnInfo { NimBLEAddress getIdAddress() const {return {};} };
 
 class NimBLEClientCallbacks;
 
@@ -121,6 +121,7 @@ class NimBLEClient {
   bool connect(const NimBLEAddress& address);
   bool disconnect();
   bool isConnected() const;
+  NimBLEConnInfo getConnInfo() const {return {};}
   bool secureConnection();
   bool cancelConnect();
   int getLastError() const;

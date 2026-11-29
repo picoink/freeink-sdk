@@ -1,8 +1,9 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_READ_PICO
 /**
  * @brief MY_WAVEFORM：均衡完整波形与快速裁剪波形
  */
 
-#include "my_waveform.h"
+#include <E0470Waveform.h>
 
 #include "my_waveform_du.h"
 #include "my_waveform_gc.h"
@@ -69,10 +70,12 @@ static void complete_du_build(void) {
             }
         }
     }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
     // 在末尾四相为黑→黑补黑，不增加总相数。
     for (int f = MY_FULL_DU_FRAMES - 4; f < MY_FULL_DU_FRAMES; ++f) {
         lut_or(s_du_data, f, 0, 0, 1);
     }
+#endif
 }
 
 // 白底 15→15 源表全保持：挂在已有往白推的一相上再推 1 帧
@@ -121,7 +124,11 @@ static const EpdWaveformMode s_gl16_mode = {
 };
 
 static const EpdWaveformMode* s_modes[] = {
+#if FREEINK_DEVICE_READ_PICO
+    &my_wm_du,
+#else
     &s_du_mode,
+#endif
     &s_gc16_mode,
     &s_gl16_mode,
 };
@@ -197,9 +204,14 @@ static const EpdWaveformPhases s_gray8_gl_phases = {
 };
 static const EpdWaveformPhases* s_gray8_gl_ranges[] = { &s_gray8_gl_phases };
 static const EpdWaveformMode s_gray8_gl_mode = { .type=5, .temp_ranges=1, .range_data=s_gray8_gl_ranges };
-static const EpdWaveformMode* s_gray8_modes[] = { &s_gray8_gl_mode };
+static const EpdWaveformMode* s_gray8_modes[] = {
+#if FREEINK_DEVICE_READ_PICO
+    &s_du_mode, &e0470_gray8_gc16_mode,
+#endif
+    &s_gray8_gl_mode,
+};
 static const EpdWaveform s_gray8_waveform = {
-    .num_modes=1, .num_temp_ranges=1, .mode_data=s_gray8_modes, .temp_intervals=my_waveform_intervals,
+    .num_modes=sizeof(s_gray8_modes)/sizeof(s_gray8_modes[0]), .num_temp_ranges=1, .mode_data=s_gray8_modes, .temp_intervals=my_waveform_intervals,
 };
 const EpdWaveform* my_waveform_gray8(void) { return &s_gray8_waveform; }
 
@@ -313,6 +325,20 @@ static void wipe_build(void) {
         }
     }
 }
+// Proportional follow DU from MindReset's E0470A01 driver (Apache-2.0).
+void e0470_follow_lut_build(int frames, uint8_t (*dst)[16][4]) {
+    if (!dst || frames <= 0) return;
+    memset(dst, 0, (size_t)frames * 16 * 4);
+    for (int to = 0; to < 16; ++to) {
+        for (int from = 0; from < 16; ++from) {
+            const int full = to > from ? 8 : 7;
+            const int budget = frames < full ? frames : full;
+            const int pushes = (abs(to - from) * budget + 14) / 15;
+            for (int f = 0; f < pushes; ++f) lut_or(dst, f, to, from, to > from ? 2 : 1);
+        }
+    }
+}
+
 static void short_du_build(void) {
     for (int to=0;to<16;++to) for (int from=0;from<16;++from) {
         if (to==from) continue;
@@ -325,6 +351,9 @@ static void short_du_build(void) {
     }
     for (int f=4;f<8;++f) lut_or(s_short_du_data,f,0,0,1);
     for (int f=10;f<14;++f) lut_or(s_fast_du_data,f,0,0,1);
+#if FREEINK_DEVICE_READ_PICO
+    e0470_follow_lut_build(8, s_short_du_data);
+#endif
 }
 
 // Generated waveform tables are read by task-side LUT builders, never DMA.
@@ -345,3 +374,5 @@ static void allocate_waveform_data(void) {
     if (!s_fast_du_data) { ESP_LOGE(TAG, "waveform PSRAM exhausted"); abort(); }
     s_fast_du_phases.luts = (const uint8_t*)s_fast_du_data;
 }
+
+#endif

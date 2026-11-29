@@ -17,11 +17,11 @@ static bool writeRow(void* user, uint16_t y, const uint8_t* row, uint16_t width)
 }
 
 int main(int argc, char** argv) {
-  if (argc != 3) return 1;
+  if (argc != 3 && argc != 4) return 1;
   FILE* in = fopen(argv[1], "rb");
   if (!in) return 1;
   ProgressiveJpeg pj;
-  ProgressiveJpeg::Status s = pj.begin(readFile, in);
+  ProgressiveJpeg::Status s = pj.begin(readFile, in, argc == 4);
   if (s != ProgressiveJpeg::Status::Ok) {
     printf("begin %d\n", static_cast<int>(s));
     return 2;

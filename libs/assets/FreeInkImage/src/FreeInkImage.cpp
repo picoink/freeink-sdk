@@ -16,6 +16,7 @@
 #include <esp_log.h>
 #endif
 #ifdef FREEINK_HOST
+#include <cstdlib>
 extern "C" bool freeink_host_encode_gray(const uint8_t*,uint16_t,uint16_t,unsigned,uint8_t*,size_t,size_t*);
 #endif
 namespace freeink {
@@ -83,6 +84,8 @@ struct HardwareLease {
 uint32_t ImageAccelerator::capabilities() {
 #if FREEINK_S31_IMAGE
   return 15;
+#elif defined(FREEINK_HOST)
+  return std::getenv("FREEINK_HOST_NO_JPEG_ENCODER") ? 4 : (4 | 8);
 #else
   return 4;
 #endif
@@ -174,8 +177,11 @@ book::ImageBackend::Result ImageAccelerator::decode(book::BookSource& source,con
   if (!info.width || !info.height || info.width>8192 || info.height>8192 ||
       image.width>info.width || image.height>info.height) return declined(Reason::Dimensions);
   if (info.progressive) {
-    const auto bytes=ProgressiveJpeg::storeBytes(info.width,info.height);
-    if (!room(bytes,bytes,work_.budget)) {stats_.reason=Reason::Budget;return Result::OutOfMemory;}
+    const auto capacity=heap_caps_get_total_size(caps);
+    const auto available=heap_caps_get_free_size(caps);
+    const auto keep=work_.thumbnail ? resources::cacheReserve(capacity) : resources::externalReserve(capacity);
+    const size_t budget=std::min({work_.budget,available>keep ? available-keep : size_t(0),
+                                  size_t(heap_caps_get_largest_free_block(caps))});
     ProgressiveContext c; c.work=work_;
     c.scaler.srcW=info.width; c.scaler.srcH=info.height;
     c.scaler.dstW=image.width; c.scaler.dstH=image.height; c.scaler.rowFn=rowFn; c.scaler.user=user;
@@ -184,13 +190,13 @@ book::ImageBackend::Result ImageAccelerator::decode(book::BookSource& source,con
     if (c.reader.open(source,entry,scratch)!=book::BookStatus::Ok) return declined(Reason::Format);
     ProgressiveJpeg decoder;
     auto started=micros();
-    const auto opened=decoder.begin(ProgressiveContext::read,&c);
-    if(opened==ProgressiveJpeg::Status::OutOfMemory){stats_.reason=Reason::Allocation;return Result::OutOfMemory;}
+    const auto opened=decoder.beginAdaptive(ProgressiveContext::read,&c,budget);
+    if(opened==ProgressiveJpeg::Status::OutOfMemory){stats_.reason=Reason::Budget;return Result::OutOfMemory;}
     if (opened!=ProgressiveJpeg::Status::Ok) return declined(Reason::Format);
     scratch.release(mark);
     if (c.reader.open(source,entry,scratch)!=book::BookStatus::Ok) return declined(Reason::Format);
     const auto result=decoder.decode(ProgressiveContext::read,&c,ProgressiveContext::row,&c);
-    stats_.decode_us+=uint32_t(micros()-started); stats_.peak_bytes=std::max<uint32_t>(stats_.peak_bytes,bytes);
+    stats_.decode_us+=uint32_t(micros()-started); stats_.peak_bytes=std::max<uint32_t>(stats_.peak_bytes,decoder.workspaceBytes());
     if (!proceed() || result==ProgressiveJpeg::Status::Stopped || c.scaler.stopped) return Result::Stopped;
     if(result==ProgressiveJpeg::Status::OutOfMemory){stats_.reason=Reason::Allocation;return Result::OutOfMemory;}
     if (result!=ProgressiveJpeg::Status::Ok) return declined(Reason::Format);

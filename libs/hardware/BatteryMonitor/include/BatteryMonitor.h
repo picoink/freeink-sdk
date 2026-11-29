@@ -35,6 +35,7 @@ public:
         int32_t pm1VinMv = -1;
         int32_t pm1VinOutMv = -1;
         int16_t pm1PowerSource = -1;
+        bool fullInferred = false;
     };
 
     // Uses BoardConfig::ACTIVE's battery pins/backend.
@@ -125,6 +126,7 @@ private:
     bool hasM5Pm1Backend() const;
     bool readM5Pm1Status(Status& status) const;
 
+    bool _boardBattery = false;
     int8_t _adcPin;
     float _dividerMultiplier;
     int8_t _chargeStatusPin;

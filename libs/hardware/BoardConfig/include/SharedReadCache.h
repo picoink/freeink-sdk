@@ -33,22 +33,16 @@ class SharedReadCache {
     {std::lock_guard<std::mutex> lock(p.mutex);slot=slot_;if(!slot)return;
       count=std::min(requested/blockSize,(slot->size+blockSize-1)/blockSize);
       if(count<=slot->count)return;generation=slot->generation;}
-    const auto snapshot=Memory::get().snapshot();
-    const auto used=snapshot.categories[size_t(Category::Font)].current;
-    // Reclaimed file blocks must become a cache again, even when a newly
-    // opened face leaves less room than the original request. Leave space for
-    // FreeType's live glyph work, and never consume the physical reserve.
+    // Leave room within the font quota for live FreeType work. The memory
+    // service also accounts for foreground headroom and fragmentation.
     constexpr size_t workspace=64*1024;
-    const auto categoryRoom=limits[size_t(Category::Font)]-used;
-    const auto physicalRoom=snapshot.free>reserveBytes?snapshot.free-reserveBytes:0;
-    const auto globalLimit=snapshot.capacity>reserveBytes?snapshot.capacity-reserveBytes:0;
-    const auto globalRoom=globalLimit>snapshot.current?globalLimit-snapshot.current:0;
-    const auto available=std::min({categoryRoom>workspace?categoryRoom-workspace:0,physicalRoom,globalRoom});
+    auto room=Memory::get().cacheRoom(Category::Font,CacheUse::File);
+    const auto available=room>workspace?room-workspace:0;
     while(count && count*(blockSize+sizeof(Tag))+128>available)count/=2;
     if(!count)return;
     {std::lock_guard<std::mutex> lock(p.mutex);if(slot_!=slot || slot->generation!=generation || count<=slot->count)return;}
     const auto bytes=count*(blockSize+sizeof(Tag));
-    auto* replacement=static_cast<uint8_t*>(Memory::get().allocate(bytes,Category::Font,0,Lifetime::Cache));
+    auto* replacement=static_cast<uint8_t*>(Memory::get().allocate(bytes,Category::Font,0,Lifetime::Cache,CacheUse::File));
     if(!replacement)return;
     memset(replacement+count*blockSize,255,count*sizeof(Tag));
     uint8_t* retired=replacement;

@@ -272,6 +272,8 @@ class InputManager {
   // Configure before starting polling. Existing consumers retain the 700 ms default.
   void setHomeLongPressMs(uint32_t ms) { if (!_asyncTask) homeLongPressMs_ = ms ? ms : 1; }
   bool popEvent(freeink::OrderedInput&);
+  static auto launcherGesture() { return BoardConfig::ACTIVE.launcherGesture; }
+  bool wasLauncherRequested() const { return launcherRequested_; }
   // Cooperatively stop between polls, never while the worker owns the I2C bus.
   // On timeout the worker/queues remain owned; do not power down peripherals.
   bool endAsync(uint32_t timeoutMs = 2000);
@@ -339,6 +341,7 @@ class InputManager {
   QueueHandle_t _asyncEventQueue = nullptr;
   std::atomic<uint32_t> eventOverflow_{0};
   uint32_t eventSequence_ = 0, homeLongPressMs_ = 700;
+  bool launcherRequested_ = false;
   void publishEvent(freeink::OrderedInput event);
   QueueHandle_t _asyncQueue = nullptr;
   QueueHandle_t _asyncKeyQueue = nullptr;
@@ -430,6 +433,15 @@ class InputManager {
   static void gslCalibrate(uint16_t rawX, uint16_t rawY, int16_t& screenX, int16_t& screenY);
   bool gslWrite(uint8_t reg, const uint8_t* data, uint8_t len);
   bool gslRead(uint8_t reg, uint8_t* buf, uint8_t len);
+  void beginCst836u();
+  void pollCst836u(unsigned long now);
+  void applyTouchSnapshot(const TouchSnapshot&, unsigned long now, bool multiTouch);
+#if FREEINK_TOUCH_CST836U
+  enum class Bezel : uint8_t { Idle, Left, Middle, Right, Blocked };
+  Bezel bezel_ = Bezel::Idle;
+  uint8_t bezelId_ = 0, bezelRelease_ = 0;
+  unsigned long lastCstFrame_ = 0;
+#endif
   void beginTma525c();               // Onyx Picco Parade TMA525C (I2C 0x24) init/reset
   void pollTma525c(unsigned long now);
   bool gslUploadFirmware();

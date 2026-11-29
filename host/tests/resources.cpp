@@ -158,4 +158,53 @@ int main() {
   assert(stats.failures[size_t(Failure::GlobalReserve)]==2);
   assert(stats.failures[size_t(Failure::ForeignOwner)]==1);
   assert(stats.current==0 && stats.free==stats.capacity);
+  for(size_t capacity:{8*MiB,16*MiB}) {
+    Json profile;assert(parseJson("{\"memory\":{\"ram_bytes\":65536,\"psram_bytes\":"+std::to_string(capacity)+"}}",profile).empty());
+    configureResources(profile);
+    PressureCursor ui,worker;memory.pressureSince(ui);memory.pressureSince(worker);
+    auto* prefetched=memory.allocate(4096,Category::Frame,0,Lifetime::Cache,CacheUse::Adjacent);
+    assert(memory.snapshot().caches[size_t(CacheUse::Adjacent)].current>=4096);
+    assert(prefetched && memory.snapshot().categories[size_t(Category::Frame)].cached>=4096);
+    memory.retainCachedResult(prefetched);memory.retainCachedResult(prefetched);
+    assert(!memory.snapshot().categories[size_t(Category::Frame)].cached);
+    assert(!memory.snapshot().caches[size_t(CacheUse::Adjacent)].current);
+    memory.release(prefetched);assert(!memory.snapshot().current);
+    auto* occupied=heap_caps_malloc(capacity-cacheReserve(capacity)-128*1024,MALLOC_CAP_SPIRAM);
+    assert(occupied && memory.cacheRoom(Category::Font)<128*1024);
+    assert(!memory.allocate(192*1024,Category::Font,0,Lifetime::Cache));
+    assert(!memory.allocate(192*1024,Category::Transient,0,Lifetime::Cache));
+    assert(!memory.pressureSince(ui));
+    auto* frame=memory.allocate(416000,Category::Frame);assert(frame);
+    assert(!memory.allocate(2*MiB-256,Category::Document));
+    assert(memory.pressureSince(worker)==globalPressure && !memory.pressureSince(worker));
+    assert(memory.pressureSince(ui)==globalPressure);
+    memory.release(frame);heap_caps_free(occupied);
+    // Leave many holes smaller than a page, including one beside a cold font
+    // allocation. At a safe point, releasing that cache restores a page-sized
+    // contiguous region without changing the physical reserve.
+    constexpr size_t block=256*1024;
+    auto* cold=memory.allocate(block-128,Category::Font,0,Lifetime::Cache,CacheUse::File);
+    assert(cold);
+    std::array<void*,64> blocks{};
+    size_t count=0;
+    while(count<blocks.size() && (blocks[count]=heap_caps_malloc(block,MALLOC_CAP_SPIRAM)))++count;
+    for(size_t i=0;i<count;i+=2){heap_caps_free(blocks[i]);blocks[i]=nullptr;}
+    auto previous=memory.snapshot().caches[size_t(CacheUse::Adjacent)];
+    assert(!memory.allocate(415872,Category::Frame,0,Lifetime::Cache,CacheUse::Adjacent));
+    assert(memory.snapshot().caches[size_t(CacheUse::Adjacent)].fragmented==previous.fragmented+1);
+    assert(!memory.allocate(415872,Category::Frame));
+    assert(memory.pressureSince(worker)==globalPressure);
+    memory.release(cold);frame=memory.allocate(415872,Category::Frame);assert(frame);
+    memory.release(frame);for(auto* block:blocks)heap_caps_free(block);
+    assert(memory.snapshot().current==0);
+    auto* cover=memory.allocate(128*1024,Category::Transient,0,Lifetime::Cache,CacheUse::Cover);
+    assert(cover);const size_t free=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    auto* otherUse=heap_caps_malloc(free-cacheReserve(capacity)-350*1024,MALLOC_CAP_SPIRAM);
+    assert(otherUse);memory.pressureSince(ui);
+    assert(!memory.allocate(415872,Category::Frame,0,Lifetime::Cache,CacheUse::Adjacent));
+    assert(memory.pressureSince(ui)==pressureFor(Category::Transient));
+    memory.release(cover);
+    frame=memory.allocate(415872,Category::Frame,0,Lifetime::Cache,CacheUse::Adjacent);assert(frame);
+    memory.release(frame);heap_caps_free(otherUse);
+  }
 }

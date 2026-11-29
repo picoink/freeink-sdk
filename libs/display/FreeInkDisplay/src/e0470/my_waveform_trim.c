@@ -1,3 +1,4 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_READ_PICO
 /**
  * @brief 从完整灰阶表裁擦除/饱和余量
  */
@@ -123,3 +124,5 @@ int my_waveform_trim(const EpdWaveformPhases* src, const my_waveform_trim_t* tri
     }
     return phases;
 }
+
+#endif

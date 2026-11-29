@@ -1,4 +1,5 @@
 #pragma once
+#include "TouchReportSource.h"
 
 // FreeInk SDK — board hardware profiles + build composition.
 //
@@ -88,6 +89,12 @@
 #if FREEINK_DEVICE_METALIO_EINK4
 #include "MetalioEInk4Board.h"
 #endif
+#ifndef FREEINK_DEVICE_READ_PICO
+#define FREEINK_DEVICE_READ_PICO 0
+#endif
+#if FREEINK_DEVICE_READ_PICO
+#include "ReadPicoHardware.h"
+#endif
 #ifndef FREEINK_DEVICE_METALIO_EINK4_PLUS
 #define FREEINK_DEVICE_METALIO_EINK4_PLUS 0
 #endif
@@ -100,7 +107,7 @@
       FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER ||               \
       FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 ||         \
       FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
-      FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
+      FREEINK_DEVICE_PICCO || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #error \
     "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, METALIO_EINK4, PICCO, METALIO_EINK4_PLUS) in your build env — see platformio.sample.ini."
 #endif
@@ -115,7 +122,7 @@
   (FREEINK_DEVICE_M5 || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO ||        \
    FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO ||  \
    FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
-   FREEINK_DEVICE_PICCO)
+   FREEINK_DEVICE_PICCO || FREEINK_DEVICE_READ_PICO)
 #define FREEINK_MCU_ESP32 (FREEINK_DEVICE_M5PAPER)
 #define FREEINK_MCU_S31 (FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #if (FREEINK_MCU_C3 + FREEINK_MCU_C61 + FREEINK_MCU_S3 + FREEINK_MCU_ESP32 + FREEINK_MCU_S31) != 1
@@ -208,7 +215,10 @@
 // Metalio E-Ink4-Plus: raw-parallel E0470A14-AF (1216x684) via the EPDiy submodule
 // (libs/display/epdiy, LGPL-3.0) on the ESP32-S31 LCD peripheral. The board
 // supplies an EpdiyConfig via -DFREEINK_EPDIY_CONFIG=yourConfig.
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if FREEINK_DEVICE_READ_PICO
+#define FREEINK_DRIVER_EPDIY 1
+#define FREEINK_EPDIY_CONFIG readPicoEpdiyConfig
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS
 #define FREEINK_DRIVER_EPDIY 1
 #ifndef FREEINK_EPDIY_CONFIG
 #define FREEINK_EPDIY_CONFIG metalioEInk4PlusEpdiyConfig  // BoardMetalioEInk4Plus
@@ -229,7 +239,7 @@
 #define FREEINK_TOUCH_DEVICE_SELECTED                                                                   \
   (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_STICKY || \
    FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || \
-   FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
+   FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #ifndef FREEINK_CAP_TOUCH
 #define FREEINK_CAP_TOUCH FREEINK_TOUCH_DEVICE_SELECTED
 #endif
@@ -256,6 +266,9 @@
 #endif
 #ifndef FREEINK_TOUCH_FT5X06  // Paper Mono (its FT6336 on the FT5x06 register set)
 #define FREEINK_TOUCH_FT5X06 (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_PAPERMONO))
+#endif
+#ifndef FREEINK_TOUCH_CST836U  // Read Pico
+#define FREEINK_TOUCH_CST836U (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_READ_PICO))
 #endif
 #ifndef FREEINK_TOUCH_FT6336U  // Murphy M4, Metalio E-Ink4-Plus
 #define FREEINK_TOUCH_FT6336U \
@@ -376,7 +389,7 @@
 // I2C driver only when its flag is set; otherwise it links stub bodies.
 #ifndef FREEINK_CAP_RTC
 #define FREEINK_CAP_RTC                                                                             \
-  (FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || \
+  (FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || \
    FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_EEGO_A4 || \
    FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
@@ -385,10 +398,13 @@
 #endif
 #ifndef FREEINK_CAP_IMU
 #define FREEINK_CAP_IMU \
-  (FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
+  (FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
    FREEINK_DEVICE_PICCO || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
 // Consumer-triggered vibration output; independent of audio and input events.
+#ifndef FREEINK_CAP_CHARGE_CONTROL
+#define FREEINK_CAP_CHARGE_CONTROL FREEINK_DEVICE_METALIO_EINK4_PLUS
+#endif
 #ifndef FREEINK_CAP_HAPTIC
 #define FREEINK_CAP_HAPTIC (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
@@ -398,7 +414,7 @@
 // WAV/codec output.
 #ifndef FREEINK_CAP_BUZZER
 #define FREEINK_CAP_BUZZER \
-  (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3)
+  (FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3)
 #endif
 #ifndef FREEINK_CAP_LED
 #define FREEINK_CAP_LED (FREEINK_DEVICE_M5 || FREEINK_DEVICE_PAPERMONO)
@@ -419,7 +435,7 @@
 // heap allocation, not EXT_RAM_BSS_ATTR.)
 #ifndef FREEINK_FB_PSRAM
 // Metalio E-Ink4-Plus: its 1216/8 x 684 = 103,968-byte framebuffer also goes to PSRAM.
-#define FREEINK_FB_PSRAM (FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
+#define FREEINK_FB_PSRAM (FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
 
 // SD transport. de-link (4-bit) and X4 Pro (1-bit) are wired for SDMMC; SdFat
@@ -429,7 +445,7 @@
 // Override with -DFREEINK_SD_SDMMC=0/1.
 #ifndef FREEINK_SD_SDMMC
 #define FREEINK_SD_SDMMC                                                                            \
-  (FREEINK_DEVICE_DELINK || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || \
+  (FREEINK_DEVICE_READ_PICO || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || \
    FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || \
    FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
@@ -494,6 +510,7 @@ enum class Board : uint8_t {
                 // capacitive touch, 2-ch I2C frontlight, 4-bit SDMMC, ADC battery. RE'd from retail
                 // firmware.
   MetalioEInk4Plus,  // ESP32-S31, E0470A14-AF 1216x684 raw parallel + TPS65185, FT6336U, TCA9555
+  ReadPico,
 };
 
 // How the board reports button presses.
@@ -533,7 +550,7 @@ enum class DisplayController : uint8_t {
 
 // Optional capacitive touch controller.
 // Tma525c: Parade TMA525C (PIP protocol), Onyx Picco at I2C 0x24.
-enum class TouchController : uint8_t { None, Chsc6x, Gt911, Ft5x06, Ft6336u, Gslx680, Cst816s, Tma525c };
+enum class TouchController : uint8_t { None, Chsc6x, Gt911, Ft5x06, Ft6336u, Gslx680, Cst816s, Tma525c, Cst836u };
 
 // Optional audio output path. Murphy M3 ships an ES8388-compatible stereo
 // codec (I2S slave, control over the shared touch I2C bus) — the contract was
@@ -684,6 +701,7 @@ struct TouchConfig {
   // controller). false = active-LOW (drive LOW to power it, e.g. X4 Pro's GPIO2). The
   // reset path drives the ON level; the sleep path drives the OFF level.
   bool powerEnableActiveHigh = true;
+  const freeink::TouchReportSource* reports = nullptr;
 };
 
 // PWM frontlight description (gpio == PIN_UNASSIGNED disables it).
@@ -786,7 +804,7 @@ struct MicConfig {
   bool enableActiveHigh;
 };
 
-enum class RtcType : uint8_t { None, Pcf8563, Ds3231, Rx8130, Pcf85063 };
+enum class RtcType : uint8_t { None, Pcf8563, Ds3231, Rx8130, Pcf85063, Cw32 };
 enum class ImuType : uint8_t { None, Lsm6ds3, Qmi8658, Sc7a20h, Bmi270 };
 
 // On-board I2C sensors sharing one bus (e.g. the Sticky's RTC + temp/humidity +
@@ -856,6 +874,8 @@ struct HapticConfig {
   bool activeHigh = true;
   uint32_t pwmFrequency = 20000;
 };
+
+enum class LauncherGesture : uint8_t { None, CenterHold, ShortcutDoublePress };
 
 struct BoardProfile {
   Board board;
@@ -945,6 +965,11 @@ struct BoardProfile {
   // icon sizes) for panels much denser than the ~220-235 PPI the themes were
   // drawn for. 1.0 = the themes' own pixel sizes.
   float layoutScale = 1.0f;
+  LauncherGesture launcherGesture = LauncherGesture::None;
+  uint16_t chargeLevelsMa[4]{};
+  uint8_t chargeLevelCount = 0;
+  uint16_t defaultChargeMa = 0;
+  bool powerKeyWake = false;
 };
 
 constexpr TouchConfig NO_TOUCH = {TouchController::None,
@@ -1841,10 +1866,29 @@ constexpr BoardProfile METALIO_EINK4_PLUS_BASE = {
 // The ~297 PPI 684x1216 portrait UI uses a 1.6x layout, sized on hardware.
 constexpr BoardProfile METALIO_EINK4_PLUS = [] {
   BoardProfile p = METALIO_EINK4_PLUS_BASE;
+  p.launcherGesture = LauncherGesture::ShortcutDoublePress;
+  p.chargeLevelsMa[0]=500; p.chargeLevelsMa[1]=1000; p.chargeLevelsMa[2]=1500;
+  p.chargeLevelCount=3; p.defaultChargeMa=1000; p.powerKeyWake=true;
   p.audio = {AudioOutput::MetalioModule, 42, 43, 44, PIN_UNASSIGNED, PIN_UNASSIGNED, true,
              PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 0, PIN_UNASSIGNED};
   p.mic = {MicInput::MetalioModule, 42, 45, PIN_UNASSIGNED, true};
   p.layoutScale = 1.6f;
+  return p;
+}();
+
+// Read Pico: the LCD bus and CW32 power protocol are owned by BoardReadPico.
+constexpr BoardProfile READ_PICO = [] {
+  BoardProfile p = {
+    Board::ReadPico, "read_pico", InputStyle::DigitalButtons, DisplayController::Epdiy, 1216, 684,
+    {-1,-1,-1,-1,-1,-1,-1}, 0, {-1,-1,-1,-1,-1,false,0},
+    {-1,-1,-1,-1,-1,-1,-1,false}, -1,-1,1.0f,-1,
+    {TouchController::Cst836u,39,40,43,-1,0x15,0,1215,0,683,false,0,true,false,-1,true,false,true,true},
+    NO_FRONTLIGHT, {AudioOutput::None,-1,-1,-1,-1,-1,true,-1,-1,-1,0,2}, NO_LEDS, NO_FLIP, {38,42,44,-1,-1,-1,1},
+    NO_GAUGE, NO_MIC, {39,40,400000,0x2a,0,0x19,0,RtcType::Cw32,ImuType::Sc7a20h}, 1.6f};
+#if FREEINK_DEVICE_READ_PICO
+  p.touch.reports = &freeink::read_pico::touchReports;
+#endif
+  p.launcherGesture = LauncherGesture::CenterHold; p.powerKeyWake=true;
   return p;
 }();
 
@@ -2217,12 +2261,15 @@ constexpr uint32_t MAX_FRAMEBUFFER_BYTES = cmax(
                         cmax(FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u,
                              cmax(FREEINK_DEVICE_METALIO_EINK4 ? panelBytes(METALIO_EINK4) : 0u,
                                   cmax(FREEINK_DEVICE_PICCO ? panelBytes(PICCO) : 0u,
-                                       FREEINK_DEVICE_METALIO_EINK4_PLUS ? panelBytes(METALIO_EINK4_PLUS) : 0u))))))));
+                                       cmax(FREEINK_DEVICE_METALIO_EINK4_PLUS ? panelBytes(METALIO_EINK4_PLUS) : 0u,
+                                            FREEINK_DEVICE_READ_PICO ? panelBytes(READ_PICO) : 0u)))))))));
 
 // Compile-time default device — the profile ACTIVE starts as. With a single
 // device in the build this is the only device; with several same-MCU devices it
 // is the boot default until the consumer calls selectDevice().
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if FREEINK_DEVICE_READ_PICO
+constexpr BoardProfile DEFAULT_DEVICE = READ_PICO;
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS
 constexpr BoardProfile DEFAULT_DEVICE = METALIO_EINK4_PLUS;
 #elif FREEINK_DEVICE_METALIO_EINK4
 constexpr BoardProfile DEFAULT_DEVICE = METALIO_EINK4;
@@ -2274,6 +2321,7 @@ constexpr bool touchDriverCompiled(TouchController c) {
       return FREEINK_TOUCH_GT911;
     case TouchController::Ft5x06:
       return FREEINK_TOUCH_FT5X06;
+    case TouchController::Cst836u: return FREEINK_TOUCH_CST836U;
     case TouchController::Ft6336u:
       return FREEINK_TOUCH_FT6336U;
     case TouchController::Gslx680:
@@ -2313,6 +2361,7 @@ FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_ONEPAGE, ONEPAGE);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_METALIO_EINK4, METALIO_EINK4);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_WS397, WS_EPAPER_397);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_PICCO, PICCO);
+FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_READ_PICO, READ_PICO);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_METALIO_EINK4_PLUS, METALIO_EINK4_PLUS);
 FREEINK_CHECK_TOUCH_DRIVER(1, DEFAULT_DEVICE);  // a device missing above still boots as this
 #undef FREEINK_CHECK_TOUCH_DRIVER
@@ -2424,6 +2473,9 @@ inline bool selectDevice(Board which) {
       ACTIVE = PICCO;
       break;
 #endif
+#if FREEINK_DEVICE_READ_PICO
+    case Board::ReadPico: ACTIVE = READ_PICO; break;
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
     case Board::MetalioEInk4Plus:
       ACTIVE = METALIO_EINK4_PLUS;
@@ -2489,6 +2541,9 @@ inline bool latchConflictsWithBus(int8_t pin) {
 // the user releases the power button. Releasing the pins (driving them LOW)
 // is a software power-off. No-op on boards without a latch.
 inline void holdPowerRails() {
+#if FREEINK_DEVICE_READ_PICO
+  read_pico_peripherals_begin();
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4
   if (isMetalioEInk4()) freeink::metalio::ensureBooted();
 #endif

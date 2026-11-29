@@ -29,6 +29,11 @@ class PowerManager {
   // Arm wake-on-power-button using the SoC-correct wakeup source and the active
   // board's power pin + polarity (powerActiveHigh -> wake on HIGH, else LOW).
   // Returns false if the board has no power pin (PIN_UNASSIGNED); nothing armed.
+  // System-level shutdown after storage and display have been quiesced.
+  // A return means the board stayed powered and its peripherals must resume.
+  static bool powerKeyPressed();
+  static void enterSleep(bool powerOff, bool timerWake);
+  static void restoreAfterSleepAbort();
   static bool armPowerButtonWakeup(bool rtcWake = false);
 
   // Arm deep-sleep wake on an arbitrary set of GPIOs (gpioMask, wakeLow = wake on

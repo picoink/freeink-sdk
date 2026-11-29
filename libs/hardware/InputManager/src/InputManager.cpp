@@ -268,6 +268,10 @@ bool piccoWaitInt(int8_t irq, unsigned long timeoutMs);
 #endif
 
 bool InputManager::prepareForDeepSleep() {
+#if FREEINK_TOUCH_CST836U
+  if (BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Cst836u)
+    return !BoardConfig::ACTIVE.touch.reports || BoardConfig::ACTIVE.touch.reports->sleep();
+#endif
 #if FREEINK_DEVICE_EEGO_A4
   if (const auto& t = BoardConfig::ACTIVE.touch; t.controller == BoardConfig::TouchController::Gslx680) {
     const uint8_t halt = 0x88;
@@ -401,6 +405,7 @@ void InputManager::asyncPoll() {
     uint8_t stopping = 2;
     if (_asyncState.compare_exchange_strong(stopping, 0)) return;  // No object access after acknowledgement.
     update();
+    if (wasLauncherRequested()) publishEvent({freeink::OrderedInput::Launcher});
     if (wasHomeKeyTapped() || wasHomeKeyLongPressed()) {
       const bool longPress = wasHomeKeyLongPressed();
       xQueueSend(_asyncHomeQueue, &longPress, 0);
@@ -411,7 +416,14 @@ void InputManager::asyncPoll() {
       if (wasPressed(b) || wasReleased(b)) {
         const KeyEvent event{uint32_t(millis()), b, wasPressed(b)};
         if (xQueueSend(_asyncKeyQueue, &event, 0) != pdTRUE) _asyncKeyOverflow.store(true);
-        freeink::OrderedInput e{}; e.kind = freeink::OrderedInput::Key; e.button = b; e.pressed = event.pressed; publishEvent(e);
+        freeink::OrderedInput e{};
+        e.kind = freeink::OrderedInput::Key;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (launcherGesture() == BoardConfig::LauncherGesture::ShortcutDoublePress && b == BTN_CONFIRM) e.kind = freeink::OrderedInput::Shortcut;
+#endif
+        e.button = b;
+        e.pressed = event.pressed;
+        publishEvent(e);
       }
     }
     float tap[2];
@@ -719,6 +731,11 @@ void InputManager::update() {
 
   pressedEvents = 0;
   releasedEvents = 0;
+  launcherRequested_ = false;
+#if FREEINK_TOUCH_CST836U
+  releasedEvents = bezelRelease_;
+  bezelRelease_ = 0;
+#endif
   touchPressedEvent = false;  // one-shot touch coord events, cleared each update()
   touchReleasedEvent = false;
   touchLongPressEvent = false;
@@ -774,6 +791,9 @@ void InputManager::updateToggleSwitch(const unsigned long now) {
 bool InputManager::isPressed(const uint8_t buttonIndex) const { return currentState & (1 << buttonIndex); }
 
 bool InputManager::isPowerButtonPhysicallyPressed() const {
+#if FREEINK_DEVICE_READ_PICO
+  if (BoardConfig::ACTIVE.board == BoardConfig::Board::ReadPico) return freeink::read_pico::powerKeyPressed();
+#endif
   const int8_t pin = BoardConfig::ACTIVE.input.power;
   if (pin < 0) return false;
   const int activeLevel = BoardConfig::ACTIVE.input.powerActiveHigh ? HIGH : LOW;
@@ -865,6 +885,9 @@ bool InputManager::supportsMultiTouch() const {
   if (!touchDataEnabled) return false;
 #if FREEINK_TOUCH_TMA525C
   if (BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Tma525c) return piccoMaxContacts >= 2;
+#endif
+#if FREEINK_TOUCH_CST836U
+  if (BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Cst836u) return true;
 #endif
   return BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Gt911;
 #else
@@ -1461,6 +1484,12 @@ void InputManager::beginTouch() {
     return;
   }
   // Each driver is compiled only when its FREEINK_TOUCH_* flag is set (BoardConfig.h).
+#if FREEINK_TOUCH_CST836U
+  if (t.controller == BoardConfig::TouchController::Cst836u) {
+    beginCst836u();
+    return;
+  }
+#endif
 #if FREEINK_TOUCH_CST816S
   if (t.controller == BoardConfig::TouchController::Cst816s) {
     beginCst816s();
@@ -1541,6 +1570,11 @@ uint8_t InputManager::serviceTouch() {
   }
 
   switch (t.controller) {
+#if FREEINK_TOUCH_CST836U
+    case BoardConfig::TouchController::Cst836u:
+      pollCst836u(now);
+      break;
+#endif
 #if FREEINK_TOUCH_CST816S
     case BoardConfig::TouchController::Cst816s:
       pollCst816s(now);
@@ -1590,6 +1624,9 @@ uint8_t InputManager::serviceTouch() {
     touchLongPressEvent = true;
   }
 
+#if FREEINK_TOUCH_CST836U
+  if (t.controller == BoardConfig::TouchController::Cst836u) return cstVirtualButtons;
+#endif
 #if FREEINK_TOUCH_CST816S
   if (t.controller == BoardConfig::TouchController::Cst816s) return cstVirtualButtons;
 #endif
@@ -2277,6 +2314,150 @@ void InputManager::pollGslx680(const unsigned long now) {
 }
 #endif  // FREEINK_TOUCH_GSLX680
 
+#if FREEINK_TOUCH_TMA525C || FREEINK_TOUCH_CST836U
+void InputManager::applyTouchSnapshot(const TouchSnapshot& next, unsigned long now, bool multiTouch) {
+  // A lift and another finger's down can share a report with only one live
+  // contact. Do not let that new ID inherit the old finger's tap/swipe origin.
+  if (touchPressed && touchSnapshot.count == 1 && next.count == 1 && touchSnapshot.points[0].id != next.points[0].id) {
+    blockMultiTouchGesture();
+  }
+  touchSnapshot = next;
+  if (multiTouch)
+    updateMultiTouchGesture(touchSnapshot, now);
+  else if (next.count > 1)
+    blockMultiTouchGesture();
+
+  if (next.count == 0) {
+    if (touchPressed) {
+      touchReleasedEvent = true;
+      lastTouchHeldDurationMs = now - touchDownPoint.timestamp;
+      touchUpPoint = touchPoint;
+    }
+    touchPressed = false;
+    touchPoint.valid = false;
+    return;
+  }
+
+  touchPoint = next.points[0].point;
+  if (!touchPressed) {
+    touchPressedEvent = true;
+    touchDownPoint = touchPoint;
+    touchMovedBeyondTapSlop = false;
+    touchMovedBeyondTapReleaseSlop = false;
+  }
+  touchUpPoint = touchPoint;
+  const int dx = static_cast<int>(touchUpPoint.x) - static_cast<int>(touchDownPoint.x);
+  const int dy = static_cast<int>(touchUpPoint.y) - static_cast<int>(touchDownPoint.y);
+  if (absInt(dx) > TOUCH_TAP_SLOP_PX || absInt(dy) > TOUCH_TAP_SLOP_PX) touchMovedBeyondTapSlop = true;
+  if (absInt(dx) > TOUCH_TAP_RELEASE_SLOP_PX || absInt(dy) > TOUCH_TAP_RELEASE_SLOP_PX)
+    touchMovedBeyondTapReleaseSlop = true;
+  if (next.count > 1) {
+    touchMovedBeyondTapSlop = true;
+    touchMovedBeyondTapReleaseSlop = true;
+  }
+  touchPressed = true;
+}
+#endif
+
+#if FREEINK_TOUCH_CST836U
+void InputManager::beginCst836u() {
+  bezel_ = Bezel::Idle;
+  bezelRelease_ = 0;
+  touchHomeKeyDown = touchHomeKeyLongFired = false;
+  cstVirtualButtons = 0;
+  const auto* reports = BoardConfig::ACTIVE.touch.reports;
+  touchDataEnabled = reports && reports->begin();
+}
+void InputManager::pollCst836u(unsigned long now) {
+  const auto& t = BoardConfig::ACTIVE.touch;
+  freeink::TouchReportPoint points[2];
+  uint8_t count = 0;
+  if (!t.reports || !t.reports->read(points, count) || count > 2) {
+    if (now - lastCstFrame_ < 150) return;
+    suppressTouchContact();
+    bezel_ = Bezel::Blocked;
+    touchHomeKeyDown = false;
+    if (touchPressed) applyTouchSnapshot({}, now, true);
+    return;
+  }
+  lastCstFrame_ = now;
+
+  auto electrode = [](const freeink::TouchReportPoint& p) {
+    if (p.y < 1300 || p.x >= 480) return Bezel::Blocked;
+    return p.x < 160 ? Bezel::Left : p.x < 320 ? Bezel::Middle : Bezel::Right;
+  };
+  auto finishSingle = [&]() {
+    if (bezel_ == Bezel::Middle && !touchHomeKeyLongFired) {
+      // A delayed poll can first observe the hold threshold on release.
+      if (launcherGesture() == BoardConfig::LauncherGesture::CenterHold && uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_) launcherRequested_ = true;
+      else touchHomeKeyTapEvent = true;
+    }
+    if (bezel_ == Bezel::Left || bezel_ == Bezel::Right) {
+      bezelRelease_ = 1u << (bezel_ == Bezel::Left ? BTN_UP : BTN_DOWN);
+      pressedEvents |= bezelRelease_;
+    }
+    touchHomeKeyDown = touchHomeKeyLongFired = false;
+  };
+  bool below = false;
+  for (uint8_t i = 0; i < count; ++i) below |= points[i].y > t.rawMaxX;
+  if (bezel_ != Bezel::Idle || below) {
+    if (touchPressed) {
+      suppressTouchContact();
+      applyTouchSnapshot({}, now, true);
+      bezel_ = Bezel::Blocked;
+    }
+    if (!count) {
+      finishSingle();
+      bezel_ = Bezel::Idle;
+      return;
+    }
+    if (bezel_ == Bezel::Blocked) return;
+    if (count == 2 || (bezel_ == Bezel::Middle && bezelId_ != points[0].id)) {
+      bezel_ = Bezel::Blocked;
+      touchHomeKeyDown = false;
+      return;
+    }
+    const auto key = electrode(points[0]);
+    if (bezel_ != Bezel::Idle && bezelId_ != points[0].id) {
+      finishSingle();
+      bezel_ = Bezel::Idle;
+    }
+    if (bezel_ == Bezel::Idle) {
+      bezel_ = key;
+      bezelId_ = points[0].id;
+      if (key == Bezel::Middle) {
+        touchHomeKeyDown = touchHomeKeyEvent = true;
+        touchHomeKeyDownAt = now;
+        touchHomeKeyLongFired = false;
+      }
+    } else if (bezel_ != key) {
+      bezel_ = Bezel::Blocked;
+      touchHomeKeyDown = false;
+    }
+    if (launcherGesture() == BoardConfig::LauncherGesture::CenterHold && touchHomeKeyDown && !touchHomeKeyLongFired && uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_)
+      launcherRequested_ = touchHomeKeyLongFired = true;
+    return;
+  }
+
+  TouchSnapshot next{};
+  next.idsStable = true;
+  for (unsigned i = 0; i < count; ++i) {
+    const auto& p = points[i];
+    const auto x = t.swapXY ? p.y : p.x;
+    const auto y = t.swapXY ? p.x : p.y;
+    if (x < t.rawMinX || x > t.rawMaxX || y < t.rawMinY || y > t.rawMaxY) {
+      suppressTouchContact();
+      return;
+    }
+    auto& contact = next.points[next.count++];
+    contact = {p.id, {true, uint16_t(t.flipX ? t.rawMaxX - x : x - t.rawMinX),
+                            uint16_t(t.flipY ? t.rawMaxY - y : y - t.rawMinY), now}};
+  }
+  next.reportedCount = next.count;
+  applyTouchSnapshot(next, now, true);
+}
+#endif
+
 // --- Onyx Picco: Parade/Cypress TMA525C (PIP protocol) -----------------------
 // Recovered from the stock firmware (build 2912, "TMA525C" driver). Every read is
 // a 2-byte little-endian length followed by a re-read of the whole report from its
@@ -2482,46 +2663,7 @@ void InputManager::pollTma525c(const unsigned long now) {
     contact.point.timestamp = now;
   }
   next.reportedCount = next.count;
-  // A lift and another finger's down can share a report with only one live
-  // contact. Do not let that new ID inherit the old finger's tap/swipe origin.
-  if (touchPressed && touchSnapshot.count == 1 && next.count == 1 && touchSnapshot.points[0].id != next.points[0].id) {
-    blockMultiTouchGesture();
-  }
-  touchSnapshot = next;
-  if (piccoMaxContacts >= 2)
-    updateMultiTouchGesture(touchSnapshot, now);
-  else if (next.count > 1)
-    blockMultiTouchGesture();
-
-  if (next.count == 0) {
-    if (touchPressed) {
-      touchReleasedEvent = true;
-      lastTouchHeldDurationMs = now - touchDownPoint.timestamp;
-      touchUpPoint = touchPoint;
-    }
-    touchPressed = false;
-    touchPoint.valid = false;
-    return;
-  }
-
-  touchPoint = next.points[0].point;
-  if (!touchPressed) {
-    touchPressedEvent = true;
-    touchDownPoint = touchPoint;
-    touchMovedBeyondTapSlop = false;
-    touchMovedBeyondTapReleaseSlop = false;
-  }
-  touchUpPoint = touchPoint;
-  const int dx = static_cast<int>(touchUpPoint.x) - static_cast<int>(touchDownPoint.x);
-  const int dy = static_cast<int>(touchUpPoint.y) - static_cast<int>(touchDownPoint.y);
-  if (absInt(dx) > TOUCH_TAP_SLOP_PX || absInt(dy) > TOUCH_TAP_SLOP_PX) touchMovedBeyondTapSlop = true;
-  if (absInt(dx) > TOUCH_TAP_RELEASE_SLOP_PX || absInt(dy) > TOUCH_TAP_RELEASE_SLOP_PX)
-    touchMovedBeyondTapReleaseSlop = true;
-  if (next.count > 1) {
-    touchMovedBeyondTapSlop = true;
-    touchMovedBeyondTapReleaseSlop = true;
-  }
-  touchPressed = true;
+  applyTouchSnapshot(next, now, piccoMaxContacts >= 2);
   touchReleaseAt = now + PICCO_TOUCH_STALE_MS;
 }
 #endif  // FREEINK_TOUCH_TMA525C

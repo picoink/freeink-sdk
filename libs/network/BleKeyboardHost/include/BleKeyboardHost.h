@@ -181,10 +181,13 @@ class BleKeyboardHost {
   // must use this rather than the address the app asked for: auto-reconnect can
   // bring up another bonded peer.
   const char* connectedAddr() const { return connAddr_; }
+  const char* connectedVia() const { return connVia_; }
   bool takeConnectFailure(char* out, size_t outLen);
   bool takePairingPasskey(uint32_t& out);
 
   // --- Pairings (persisted) --------------------------------------------------
+  // Service owner may inspect stored pairings before starting the radio.
+  void loadBonds();
   uint8_t pairedCount() const { return bondCount_; }
   const PairedHidDevice& paired(uint8_t i) const;
   void forget(const char* addr);
@@ -192,6 +195,17 @@ class BleKeyboardHost {
   // --- Translated input ------------------------------------------------------
   // Pop the next key event. Returns false when the queue is empty.
   bool popKey(KeyEvent& out);
+  struct UsagePress { uint32_t key, atMs; };
+  enum class LinkPhase : uint8_t { Idle, Connect, Pair, Discover, Subscribe };
+  LinkPhase linkPhase() const { return linkPhase_.load(); }
+  uint32_t invalidReports() const {return badReports_.load();}
+  bool popUsage(UsagePress& out);
+  bool hasUsageMap() const;
+  void setUsageMap(const uint8_t* bytes, size_t size);
+  void setBootKeyboardMap();
+  void setLinkPhase(LinkPhase phase) { linkPhase_.store(phase); }
+  uint8_t copyDiscovered(DiscoveredDevice (&out)[kMaxDiscovered]) const;
+
   // Pop the next raw button edge (see RawButtonEvent). Filled from the same
   // reports as popKey(), in a ring of its own, so an app that never calls it sees
   // no change. A press only goes in with room left for its release; when the
@@ -203,7 +217,7 @@ class BleKeyboardHost {
   // these plain calls. -------------------------------------------------------
   void onScanResultIngest(const char* addr, const char* name, int rssi, uint8_t type, bool hid, bool connectable);
   void onReportIngest(const uint8_t* data, size_t len);
-  void onLinkUp(const char* addr, const char* name, uint8_t type);
+  void onLinkUp(const char* addr, const char* name, uint8_t type,const char* via=nullptr);
   void onLinkDown();
   void onConnectFailed(const char* reason);
   void onPairingPasskey(uint32_t passkey);
@@ -214,11 +228,15 @@ class BleKeyboardHost {
   // slots stay free after it: a press keeps one for its own release.
   bool pushRawLocked(uint32_t code, bool pressed, uint32_t atMs, uint8_t keycode, uint8_t mods, uint8_t keep,
                      bool wasRest = false);
+  std::atomic<uint32_t> badReports_{0};
+  std::atomic<bool> usageRecognized_{false};
+  std::atomic<LinkPhase> linkPhase_{LinkPhase::Idle};
+  UsagePress usages_[kKeyQueueLen]{};
+  uint8_t usageHead_ = 0, usageTail_ = 0;
   void ingestRawEdge(const uint8_t* data, size_t len, uint32_t now, uint32_t lastMs);
   void enqueue(const KeyEvent& ev);    // ring push (spinlock-guarded)
   void emitUsage(uint8_t usage, uint8_t mods);  // translate + enqueue
   void persistBonds();
-  void loadBonds();
   BleKeyboardHost() = default;
   BleKeyboardHost(const BleKeyboardHost&) = delete;
   BleKeyboardHost& operator=(const BleKeyboardHost&) = delete;
@@ -234,6 +252,7 @@ class BleKeyboardHost {
   volatile uint8_t ringHead_ = 0;  // next write
   volatile uint8_t ringTail_ = 0;  // next read
   char connName_[32] = {0};
+  char connVia_[18]{};
   char connAddr_[18] = {0};
   char connectFailure_[48] = {0};
   volatile uint32_t pairingPasskey_ = 0;

@@ -1,3 +1,4 @@
+static rp_hid_map_t usageMap{};
 // Backend-independent report state; included inside the anonymous namespace.
 uint32_t g_lastReconnectMs = 0;
 uint8_t g_reconnectIdx = 0;

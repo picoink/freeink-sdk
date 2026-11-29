@@ -1,5 +1,6 @@
 #pragma once
 #include <OrderedInput.h>
+#include <BoardConfig.h>
 #include <TouchGesture.h>
 #include <array>
 #include <deque>
@@ -27,6 +28,7 @@ class InputManager {
   bool beginAsync(unsigned = 2, unsigned = 10, uint8_t capacity = 32, bool ordered = false);
   void setHomeLongPressMs(uint32_t ms) { if (!running_) homeLongPressMs_ = ms ? ms : 1; }
   bool popEvent(freeink::OrderedInput&);
+  static auto launcherGesture() { return BoardConfig::ACTIVE.launcherGesture; }
   bool endAsync();
   bool asyncRunning() const;
   bool prepareForDeepSleep() { return true; }

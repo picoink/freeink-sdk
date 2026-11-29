@@ -9,7 +9,7 @@ target_compile_definitions(freeink_host_config INTERFACE FREEINK_HOST=1 SIMULATO
   FREEINK_DEVICE_METALIO_EINK4_PLUS=1 FREEINK_CAP_USB_MSC=1 EINK_DISPLAY_SINGLE_BUFFER_MODE=1)
 target_include_directories(freeink_host_config INTERFACE
   "${CMAKE_CURRENT_LIST_DIR}/include" "${CMAKE_CURRENT_LIST_DIR}/third_party"
-  "${BOOK}/include" "${FONT}/include" "${UI}/include"
+  "${SDK_ROOT}/libs/display/FreeInkDisplay/include" "${BOOK}/include" "${FONT}/include" "${UI}/include"
   "${SDK_ROOT}/libs/assets/Icons/include" "${SDK_ROOT}/libs/assets/FreeInkImage/include" "${SDK_ROOT}/libs/assets/ProgressiveJpeg/include")
 foreach(lib SDCardManager InputManager BoardConfig BatteryMonitor FrontlightManager HapticManager AudioManager Microphone Rtc Imu PowerManager UsbMassStorage)
   target_include_directories(freeink_host_config INTERFACE "${SDK_ROOT}/libs/hardware/${lib}/include")

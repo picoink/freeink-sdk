@@ -260,6 +260,39 @@ void testGrayRotations() {
             pixel(x+character*9-3+gx+strike,y-6+gy,font.pixels[gy*16+gx]);
       if(style&StyleUnderline)for(int row=0;row<2;++row)for(int col=0;col<18;++col)pixel(x+col,y+3+row,255);
       CHECK(!std::memcmp(actual,expected,sizeof(actual)));
+      constexpr int packedStride=(width+1)/2+3;
+      uint8_t packed[guard+packedStride*height+guard];
+      memset(packed,0x5a,sizeof(packed));
+      // Render against the same preexisting pixels as the Gray8 oracle.
+      for(int py=0;py<height;++py)for(int px=0;px<width;++px) {
+        auto& pair=packed[guard+py*packedStride+px/2]; const auto shift=(px&1)?0:4;
+        const unsigned original=uint8_t((guard+py*stride+px)*73+29);
+        pair=(pair&~(15<<shift)) | ((original+8)/17<<shift);
+      }
+      FrameTarget compact{packed+guard,width,height,packedStride,FrameFormat::Gray4,rotation};
+      CHECK_EQ(PageRenderer::renderText(page,chain,compact),0u);
+      uint8_t resumed[sizeof(packed)],whole[sizeof(packed)];
+      memset(resumed,0xff,sizeof(resumed));memset(whole,0xff,sizeof(whole));
+      PageTextRun pair[]{run,run};pair[1].x+=3;
+      Page two=page;two.runs=pair;two.runCount=2;
+      auto targetRuns=compact;targetRuns.framebuffer=whole+guard;
+      PageRenderer::renderText(two,chain,targetRuns);
+      targetRuns.framebuffer=resumed+guard;
+      TextRenderCursor cursor;unsigned budget=1;
+      auto yield=[](void* p){return (*static_cast<unsigned*>(p))--!=0;};
+      CHECK(!PageRenderer::renderTextRuns(two,chain,targetRuns,cursor,yield,&budget));
+      CHECK_EQ(cursor.nextRun,1u);
+      CHECK(PageRenderer::renderTextRuns(two,chain,targetRuns,cursor));
+      CHECK(!memcmp(whole,resumed,sizeof(whole)));
+      for(int py=0;py<height;++py)for(int px=0;px<width;++px) {
+        const int gray=expected[guard+py*stride+px];
+        CHECK_EQ((packed[guard+py*packedStride+px/2]>>((px&1)?0:4))&15,(gray+8)/17);
+      }
+      for(int i=0;i<guard;++i)CHECK(packed[i]==0x5a && packed[sizeof(packed)-1-i]==0x5a);
+      for(int py=0;py<height;++py) {
+        CHECK((packed[guard+py*packedStride+width/2]&15)==10);
+        for(int col=(width+1)/2;col<packedStride;++col)CHECK(packed[guard+py*packedStride+col]==0x5a);
+      }
     }
 }
 

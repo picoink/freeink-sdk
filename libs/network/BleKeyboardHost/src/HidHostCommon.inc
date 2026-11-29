@@ -1,5 +1,36 @@
 // Backend-independent input and persistence methods; included inside namespace freeink.
 // --- Translated input --------------------------------------------------------
+void BleKeyboardHost::setUsageMap(const uint8_t* bytes, size_t size) {
+  // Installed during discovery, before the input CCCDs are enabled.
+  usageRecognized_=rp_hid_parse(&usageMap, bytes, size);
+  portENTER_CRITICAL(&g_mux);
+  usageHead_ = usageTail_ = 0;
+  portEXIT_CRITICAL(&g_mux);
+}
+void BleKeyboardHost::setBootKeyboardMap() {
+  // Boot Input (0x2A22) has a specified eight-byte format, independent of the report map.
+  static const uint8_t boot[] = {0x05,7, 0x75,8, 0x95,2, 0x81,1,
+    0x19,0, 0x29,0xff, 0x15,0, 0x95,6, 0x81,0};
+  setUsageMap(boot, sizeof(boot));
+}
+bool BleKeyboardHost::hasUsageMap() const { return connected_ && usageRecognized_.load(); }
+bool BleKeyboardHost::popUsage(UsagePress& out) {
+  portENTER_CRITICAL(&g_mux);
+  const bool found = usageHead_ != usageTail_;
+  if (found) {
+    out = usages_[usageTail_];
+    usageTail_ = (usageTail_ + 1) % kKeyQueueLen;
+  }
+  portEXIT_CRITICAL(&g_mux);
+  return found;
+}
+uint8_t BleKeyboardHost::copyDiscovered(DiscoveredDevice (&out)[kMaxDiscovered]) const {
+  portENTER_CRITICAL(&g_mux);
+  const uint8_t count = deviceCount_;
+  memcpy(out, devices_, count * sizeof(*out));
+  portEXIT_CRITICAL(&g_mux);
+  return count;
+}
 bool BleKeyboardHost::popKey(KeyEvent& out) {
   bool got = false;
   portENTER_CRITICAL(&g_mux);
@@ -77,6 +108,17 @@ void BleKeyboardHost::emitUsage(uint8_t usage, uint8_t mods) {
 void BleKeyboardHost::onReportIngest(const uint8_t* data, size_t len) {
   if (!data || len == 0) return;
   const uint32_t now = millis();
+  const bool valid=rp_hid_input(&usageMap, g_notifyReportId, data, len, [](uint32_t key, void* context) {
+    auto& host = *static_cast<BleKeyboardHost*>(context);
+    portENTER_CRITICAL(&g_mux);
+    const uint8_t next = (host.usageHead_ + 1) % kKeyQueueLen;
+    if (next != host.usageTail_) {
+      host.usages_[host.usageHead_] = {key, uint32_t(millis())};
+      host.usageHead_ = next;
+    }
+    portEXIT_CRITICAL(&g_mux);
+  }, this);
+  if(!valid)++badReports_;
   const uint32_t lastMs = g_lastReportMs;
   g_lastReportMs = now;  // freshness for the stale-release timeout in poll()
   framePressUsage_ = 0;
@@ -386,12 +428,13 @@ void BleKeyboardHost::onScanResultIngest(const char* addr, const char* name, int
   portEXIT_CRITICAL(&g_mux);
 }
 
-void BleKeyboardHost::onLinkUp(const char* addr, const char* name, uint8_t type) {
+void BleKeyboardHost::onLinkUp(const char* addr, const char* name, uint8_t type,const char* via) {
+  snprintf(connVia_,sizeof(connVia_),"%s",via?via:(addr?addr:""));
   // Resolve a friendly name from the scan or bond lists if the caller has none.
   const char* resolved = (name && name[0] && (!addr || strcmp(name, addr) != 0)) ? name : nullptr;
   if (!resolved && addr) {
     for (uint8_t i = 0; i < deviceCount_; ++i) {
-      if (strncmp(devices_[i].addr, addr, sizeof(devices_[i].addr)) == 0 && devices_[i].hasName &&
+      if (strncmp(devices_[i].addr, connVia_, sizeof(devices_[i].addr)) == 0 && devices_[i].hasName &&
           devices_[i].name[0] && strcmp(devices_[i].name, addr) != 0) {
         resolved = devices_[i].name;
         break;
@@ -449,12 +492,19 @@ void BleKeyboardHost::onLinkUp(const char* addr, const char* name, uint8_t type)
     }
   }
 
+  portENTER_CRITICAL(&g_mux);
+  if(via && addr && !strcmp(g_selectedAddr,via))snprintf(g_selectedAddr,sizeof(g_selectedAddr),"%s",addr);
+  portEXIT_CRITICAL(&g_mux);
   g_reconnectIdx = 0;
   connecting_ = false;
   connected_ = true;
 }
 
 void BleKeyboardHost::onLinkDown() {
+  setLinkPhase(LinkPhase::Idle);
+  portENTER_CRITICAL(&g_mux);
+  usageHead_ = usageTail_ = 0;
+  portEXIT_CRITICAL(&g_mux);
   portENTER_CRITICAL(&g_mux);
   // The selected peer's link dropped on its own (disconnect() clears the plan
   // first): a fresh bounded plan brings it back.
@@ -465,7 +515,7 @@ void BleKeyboardHost::onLinkDown() {
   }
   connected_ = false;
   connecting_ = false;
-  connAddr_[0] = '\0';
+  connAddr_[0] = connVia_[0] = '\0';
   heldUsage_ = 0;
   // No button is held across a link drop, and the next remote may rest on other bytes.
   rawCode_ = 0;

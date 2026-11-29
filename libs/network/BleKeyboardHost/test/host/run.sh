@@ -7,7 +7,10 @@ set -e
 cd "$(dirname "$0")"
 BUILD_DIR="${TMPDIR:-/tmp}/freeink-ble-hid-host-tests"
 mkdir -p "$BUILD_DIR"
+cc -std=c11 -Wall -Wextra -Werror -c ../../src/ble_hid.c -o "$BUILD_DIR/ble_hid.o"
+cc -std=c11 -Wall -Wextra -Werror -I../../src report_map.c "$BUILD_DIR/ble_hid.o" -o "$BUILD_DIR/report_map"
+"$BUILD_DIR/report_map"
 c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-variable -pthread -Istubs -I../../include -I../../src \
-  test_ble_keyboard_host.cpp fake_ble.cpp ../../src/BleKeyboardHost.cpp ../../src/HidKeymap.cpp \
+  test_ble_keyboard_host.cpp fake_ble.cpp ../../src/BleKeyboardHost.cpp ../../src/HidKeymap.cpp "$BUILD_DIR/ble_hid.o" \
   -o "$BUILD_DIR/test_ble_keyboard_host"
 "$BUILD_DIR/test_ble_keyboard_host"

@@ -14,6 +14,9 @@
 namespace freeink::resources {
 enum class Category : uint8_t { System, Application, Document, Font, Database, Frame, Transient, Count };
 enum class Lifetime : uint8_t { System, Application, Session, Operation, Cache };
+// Rebuildable file/cover data yields the last slice of cache space to interactive work.
+enum class CacheUse : uint8_t { General, Cover, File, FontIndex, Glyph, History, Adjacent, Count };
+constexpr const char* cacheNames[]{"general","cover","file","font_index","glyph","history","adjacent"};
 enum class Failure : uint8_t { None, CategoryLimit, GlobalReserve, Heap, StaleOwner, ForeignOwner, Overflow, Count };
 using Owner = uint64_t;
 #if defined(ESP_PLATFORM) && defined(__riscv)
@@ -36,13 +39,25 @@ class OwnerScope {
 };
 constexpr size_t MiB = 1024 * 1024;
 constexpr size_t reserveBytes = 2 * MiB;
+constexpr bool compactExternalMemory(size_t capacity) { return capacity<=8*MiB; }
+inline bool compactExternalMemory() { return compactExternalMemory(heap_caps_get_total_size(MALLOC_CAP_SPIRAM)); }
+constexpr size_t externalReserve(size_t capacity) {
+  return compactExternalMemory(capacity) ? capacity/16 : reserveBytes;
+}
+// Optional caches leave working space for a foreground allocation in addition
+// to the physical reserve. An idle cache refusal does not trigger eviction.
+constexpr size_t cacheReserve(size_t capacity) {
+  return externalReserve(capacity)+std::min(capacity/16,MiB);
+}
 constexpr uint32_t pressureFor(Category category) {return uint32_t(1)<<size_t(category);}
 constexpr uint32_t globalPressure = (uint32_t(1)<<size_t(Category::Count))-1;
 constexpr std::array<size_t, 7> limits{7*MiB/2,3*MiB/2,2*MiB,3*MiB,3*MiB/2,2*MiB,MiB/2};
 constexpr const char* names[]{"system","application","document","font","database","frame","transient"};
 struct Usage { size_t current=0, peak=0, allocations=0, failures=0, cached=0; };
 struct OwnerUsage {Owner token=0;size_t current=0,peak=0;bool active=false;};
+struct CacheUsage {size_t current=0,peak=0,limitDenied=0,reserveDenied=0,fragmented=0;};
 struct Snapshot {
+  std::array<CacheUsage,size_t(CacheUse::Count)> caches{};
   std::array<Usage,5> lifetimes{};
   std::array<OwnerUsage,32> owners{};
   std::array<Usage,7> categories{};
@@ -52,6 +67,7 @@ struct Snapshot {
 // This ledger performs no dynamic allocation, eviction or heap walk. Explicit
 // category totals include headers and a conservative heap-bookkeeping allowance.
 // Physical free-space admission also covers allocations outside this ledger.
+struct PressureCursor { std::array<uint32_t,size_t(Category::Count)> observed{}; };
 class Memory {
  public:
   static Memory& get() {
@@ -86,34 +102,53 @@ class Memory {
     while(owner->head)releaseLocked(owner->head);
     return bytes;
   }
-  void* allocate(size_t size,Category category,Owner owner=currentOwner,Lifetime lifetime=Lifetime::Operation) {
-    return reallocate(nullptr,size,category,owner,lifetime);
+  size_t cacheRoom(Category category,CacheUse use=CacheUse::General) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return cacheRoomLocked(category,use);
   }
-  void* reallocate(void* pointer,size_t size,Category category=Category::Application,Owner owner=currentOwner,Lifetime lifetime=Lifetime::Application) {
+  // Each service consumes pressure at its own safe point, independently of
+  // the order in which the UI thread and content worker poll.
+  uint32_t pressureSince(PressureCursor& cursor) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    uint32_t mask=0;
+    for(size_t i=0;i<epochs_.size();++i)
+      if(epochs_[i]!=cursor.observed[i])mask|=uint32_t(1)<<i;
+    cursor.observed=epochs_;return mask;
+  }
+  void* allocate(size_t size,Category category,Owner owner=currentOwner,Lifetime lifetime=Lifetime::Operation,CacheUse use=CacheUse::General) {
+    return reallocate(nullptr,size,category,owner,lifetime,use);
+  }
+  void* reallocate(void* pointer,size_t size,Category category=Category::Application,Owner owner=currentOwner,Lifetime lifetime=Lifetime::Application,CacheUse use=CacheUse::General) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto* old=pointer?static_cast<Header*>(pointer)-1:nullptr;
     if (old && old->owner!=owner) {fail(old->category,Failure::ForeignOwner);return nullptr;}
     if (!size) {releaseLocked(old);return nullptr;}
-    if (old) {category=old->category;lifetime=old->lifetime;}
-    if (size_t(category)>=limits.size()) return nullptr;
+    if (old) {category=old->category;lifetime=old->lifetime;use=old->use;}
+    if (size_t(category)>=limits.size() || size_t(use)>=stats_.caches.size()) return nullptr;
     auto* account=find(owner);
     if (owner && (!account || !account->active)) {fail(category,Failure::StaleOwner);return nullptr;}
     if (size>std::numeric_limits<size_t>::max()-sizeof(Header)-heapOverhead) {fail(category,Failure::Overflow);return nullptr;}
     const size_t charge=size+sizeof(Header)+heapOverhead, previous=old?old->charge:0;
     const size_t growth=charge>previous?charge-previous:0;
     auto& usage=stats_.categories[size_t(category)];
-    if (growth>limits[size_t(category)]-usage.current) {fail(category,Failure::CategoryLimit);return nullptr;}
-    // Optional covers must leave half the transient allowance for active I/O.
-    if(category==Category::Transient && lifetime==Lifetime::Cache && growth>MiB/4-std::min(MiB/4,usage.cached)) {
-      fail(category,Failure::CategoryLimit);return nullptr;
+    if(lifetime==Lifetime::Cache && growth && size>cacheRoomLocked(category,use,&stats_.caches[size_t(use)],size)) {
+      // Ask the UI to drop only handles it can prove are no longer viewed.
+      // Generic speculation and local quota limits never disturb other users.
+      if((use==CacheUse::Adjacent || use==CacheUse::History) &&
+          growth<=limits[size_t(category)]-usage.current && stats_.caches[size_t(CacheUse::Cover)].current) {
+        pressure_|=pressureFor(Category::Transient);++epochs_[size_t(Category::Transient)];
+      }
+      return nullptr;
     }
+    if (growth>limits[size_t(category)]-usage.current) {fail(category,Failure::CategoryLimit);return nullptr;}
     const size_t capacity=heap_caps_get_total_size(caps),free=heap_caps_get_free_size(caps);
-    const size_t global=capacity>reserveBytes?capacity-reserveBytes:0;
+    const size_t reserve=externalReserve(capacity);
+    const size_t global=capacity-reserve;
     // The category charges only growth. A physical realloc may still move
     // the block before freeing its predecessor; preserve reserve even during
     // that copy. Shrinking is in-place and needs no additional admission.
     const size_t physicalGrowth=old && growth?charge:growth;
-    if (growth && (stats_.current>global || growth>global-stats_.current || free<reserveBytes || physicalGrowth>free-reserveBytes)) {
+    if (growth && (stats_.current>global || growth>global-stats_.current || free<reserve || physicalGrowth>free-reserve)) {
       fail(category,Failure::GlobalReserve);return nullptr;
     }
     // heap_caps_realloc preserves the original allocation on failure. Shrinking
@@ -122,19 +157,37 @@ class Memory {
     Header* after=old?old->after:nullptr;
     auto* next=static_cast<Header*>(heap_caps_realloc(old,size+sizeof(Header),caps));
     if (!next) {fail(category,Failure::Heap);return nullptr;}
-    *next=Header{size,charge,owner,category,lifetime,before,after};
+    *next=Header{size,charge,owner,category,lifetime,use,before,after};
     if(account) {
       if(!pointer){next->after=account->head;if(account->head)account->head->before=next;account->head=next;}
       else {if(before)before->after=next;else account->head=next;if(after)after->before=next;}
     }
     usage.current=usage.current-previous+charge;usage.peak=std::max(usage.peak,usage.current);
-    if(lifetime==Lifetime::Cache)usage.cached=usage.cached-previous+charge;
+    if(lifetime==Lifetime::Cache) {
+      usage.cached=usage.cached-previous+charge;
+      auto& cache=stats_.caches[size_t(use)];
+      cache.current=cache.current-previous+charge;cache.peak=std::max(cache.peak,cache.current);
+    }
     if (!pointer) ++usage.allocations;
     stats_.current=stats_.current-previous+charge;stats_.peak=std::max(stats_.peak,stats_.current);
     auto& life=stats_.lifetimes[size_t(lifetime)];
     life.current=life.current-previous+charge;life.peak=std::max(life.peak,life.current);if(!pointer)++life.allocations;
     if (account) {account->bytes=account->bytes-previous+charge;account->peak=std::max(account->peak,account->bytes);}
     return next+1;
+  }
+  // A completed prefetch can become a live result without a second copy.
+  void retainCachedResult(void* pointer) {
+    if(!pointer)return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& h=*(static_cast<Header*>(pointer)-1);
+    if(h.lifetime!=Lifetime::Cache)return;
+    stats_.categories[size_t(h.category)].cached-=h.charge;
+    stats_.caches[size_t(h.use)].current-=h.charge;
+    auto& cache=stats_.lifetimes[size_t(Lifetime::Cache)];
+    cache.current-=h.charge;--cache.allocations;
+    auto& live=stats_.lifetimes[size_t(Lifetime::Operation)];
+    live.current+=h.charge;++live.allocations;live.peak=std::max(live.peak,live.current);
+    h.lifetime=Lifetime::Operation;
   }
   bool release(void* pointer,Owner owner=0) {
     if (!pointer) return true;
@@ -178,20 +231,45 @@ class Memory {
  private:
   static constexpr unsigned caps=MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT;
   static constexpr size_t heapOverhead=32;
-  struct alignas(std::max_align_t) Header {size_t size,charge;Owner owner;Category category;Lifetime lifetime;Header *before=nullptr,*after=nullptr;};
+  struct alignas(std::max_align_t) Header {size_t size,charge;Owner owner;Category category;Lifetime lifetime;CacheUse use;Header *before=nullptr,*after=nullptr;};
   struct OwnerAccount {Owner token=0;size_t bytes=0;bool active=false;Header* head=nullptr;size_t peak=0;};
   OwnerAccount* find(Owner token) {if(token)for(auto& o:owners_)if(o.token==token)return &o;return nullptr;}
+  size_t cacheRoomLocked(Category category,CacheUse use,CacheUsage* denial=nullptr, size_t requested=0) const {
+    if(size_t(category)>=limits.size())return 0;
+    const size_t capacity=heap_caps_get_total_size(caps),free=heap_caps_get_free_size(caps);
+    const bool cold=use==CacheUse::Cover || use==CacheUse::File;
+    const size_t reserve=cacheReserve(capacity)+(cold && compactExternalMemory(capacity) ? 192*1024 : 0);
+    const auto& usage=stats_.categories[size_t(category)];
+    const size_t trackedFree=capacity-std::min(capacity,stats_.current);
+    const size_t freeRoom=std::min(free,trackedFree);
+    size_t quota=limits[size_t(category)]-usage.current;
+    if(category==Category::Transient)quota=std::min(quota,MiB/4-std::min(MiB/4,usage.cached));
+    const size_t available=freeRoom>reserve?freeRoom-reserve:0;
+    const size_t largest=heap_caps_get_largest_free_block(caps);
+    const size_t room=std::min({quota,available,largest});
+    const size_t overhead=sizeof(Header)+heapOverhead;
+    if(denial && requested+overhead>room) {
+      if(room==quota)++denial->limitDenied;
+      else if(room==available)++denial->reserveDenied;
+      else ++denial->fragmented;
+    }
+    return room>overhead?room-overhead:0;
+  }
   void fail(Category category,Failure failure) {
     ++stats_.categories[size_t(category)].failures;++stats_.failures[size_t(failure)];
     // A local quota refusal cannot be repaired by evicting another category.
     // Only physical exhaustion/fragmentation asks every cache to reclaim.
-    if(failure==Failure::CategoryLimit)pressure_|=pressureFor(category);
-    else if(failure==Failure::GlobalReserve || failure==Failure::Heap)pressure_|=globalPressure;
+    if(failure==Failure::CategoryLimit){pressure_|=pressureFor(category);++epochs_[size_t(category)];}
+    else if(failure==Failure::GlobalReserve || failure==Failure::Heap){
+      pressure_|=globalPressure;for(auto& epoch:epochs_)++epoch;
+    }
   }
   void releaseLocked(Header* h) {
     if (!h) return;
     auto& usage=stats_.categories[size_t(h->category)];usage.current-=h->charge;--usage.allocations;stats_.current-=h->charge;
-    if(h->lifetime==Lifetime::Cache)usage.cached-=h->charge;
+    if(h->lifetime==Lifetime::Cache){
+      usage.cached-=h->charge;stats_.caches[size_t(h->use)].current-=h->charge;
+    }
     auto& life=stats_.lifetimes[size_t(h->lifetime)];life.current-=h->charge;--life.allocations;
     if (auto* o=find(h->owner)) {
       o->bytes-=h->charge;
@@ -205,6 +283,7 @@ class Memory {
   std::array<OwnerAccount,32> owners_{};
   std::array<const void*,16> permanent_{};
   uint32_t generation_=0;
+  std::array<uint32_t,size_t(Category::Count)> epochs_{};
   uint32_t pressure_=0;
 };
 inline void release(void* pointer) {Memory::get().releaseOwned(pointer);}

@@ -87,11 +87,17 @@ EpdiyDriver::~EpdiyDriver() { stopWorker(); }
 void EpdiyDriver::runWorker(void* context) {
   auto& driver = *static_cast<EpdiyDriver*>(context);
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    const auto wait=driver._railsHeld ? pdMS_TO_TICKS(driver._cfg.railsIdleMs) : portMAX_DELAY;
+    if (!ulTaskNotifyTake(pdTRUE,wait)) {
+      if (driver._railsHeld) epd_poweroff();
+      driver._railsHeld=false;
+      continue;
+    }
     if (driver._stop.load()) break;
     driver.update(driver._lastBaseMode, driver._jobFull);
     driver._working.store(false);
   }
+  if (driver._railsHeld) {epd_poweroff();driver._railsHeld=false;}
   driver._exited.store(true); // No further access to the driver after this point.
   vTaskDeleteWithCaps(nullptr);
 }
@@ -164,7 +170,7 @@ void EpdiyDriver::deepSleep(EpdBus& bus) {
   _ready = false;
 }
 
-// Rails up only for the waveform; the panel is powered off between refreshes.
+// Boards with slow discharge can share a rail cycle across consecutive refreshes.
 // A differential update only drives pixels EPDiy's previous frame says changed,
 // so the first draw clears the glass and draws from white. A board can supply
 // its complete conditioning waveform for subsequent full refreshes.
@@ -194,6 +200,17 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
   // The submitter owns the source only until return. Rails can rise while it
   // packs the immutable target, but the scan cannot observe partial pixels.
   while(!_targetReady.load(std::memory_order_acquire))delay(1);
+  if (_cfg.railsReady && !_cfg.railsReady()) {
+    epd_poweroff();
+    _railsHeld=false;
+    _panelKnown = false;
+    _faulted = true;
+    _success.store(false);
+#if CONFIG_PM_ENABLE
+    if (awake) { esp_pm_lock_release(awake); esp_pm_lock_delete(awake); }
+#endif
+    return false;
+  }
   enum EpdDrawError err;
   if (!_panelKnown) {
     err = epd_clear_checked();
@@ -233,7 +250,8 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
     full=true;
   }
   const auto updatedAt=micros();
-  epd_poweroff();
+  _railsHeld=_worker && _cfg.railsIdleMs && err==EPD_DRAW_SUCCESS;
+  if (!_railsHeld) epd_poweroff();
   _metrics.power_us=(poweredAt-workerAt)+(micros()-updatedAt);
   const auto scan=epd_metrics_get();
   _metrics.cycle_us=scan.cycle_us;
@@ -312,16 +330,16 @@ __attribute__((optimize("O3"))) bool EpdiyDriver::displayGray8Start(EpdBus& bus,
     auto* output=dst+size_t(y)*g.width/2;
     uint16_t x=0;
     for (;x+8<=g.width;x+=8) {
-      uint32_t a,b; memcpy(&a,row+x,4); memcpy(&b,row+x+4,4);
+      uint32_t a,b; __builtin_memcpy(&a,row+x,4); __builtin_memcpy(&b,row+x+4,4);
       const uint32_t packed=(a & b)==UINT32_MAX ? UINT32_MAX : uint32_t(gGrayNibble[a&255]) | (uint32_t(gGrayNibble[(a>>8)&255])<<4) |
         (uint32_t(gGrayNibble[(a>>16)&255])<<8) | (uint32_t(gGrayNibble[a>>24])<<12) |
         (uint32_t(gGrayNibble[b&255])<<16) | (uint32_t(gGrayNibble[(b>>8)&255])<<20) |
         (uint32_t(gGrayNibble[(b>>16)&255])<<24) | (uint32_t(gGrayNibble[b>>24])<<28);
       if(_jobGray4) {
-        memcpy(_rawTarget+size_t(y)*g.width/2+x/2,&packed,4);
+        __builtin_memcpy(_rawTarget+size_t(y)*g.width/2+x/2,&packed,4);
         const uint32_t quantized=((packed>>2)&0x33333333u)*5u;
-        memcpy(output+x/2,&quantized,4);
-      } else memcpy(output+x/2,&packed,4);
+        __builtin_memcpy(output+x/2,&quantized,4);
+      } else __builtin_memcpy(output+x/2,&packed,4);
     }
     for (;x<g.width;x+=2) {
       const uint8_t packed=gGrayNibble[row[x]] | (gGrayNibble[row[x+1]]<<4);

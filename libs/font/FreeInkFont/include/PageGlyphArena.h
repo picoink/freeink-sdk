@@ -10,7 +10,11 @@ namespace freeink::font {
 class PageGlyphArena {
  public:
   static constexpr size_t blockBytes=32*1024,maxBlocks=64;
-  void reset(size_t bytes) {blocks_={};capacity_=std::min(bytes,blockBytes*maxBlocks);count_=(capacity_+blockBytes-1)/blockBytes;tail_=0;protect(0,0,0);}
+  void resize(size_t bytes) {
+    blocks_={};capacity_=std::min(bytes,blockBytes*maxBlocks);
+    count_=(capacity_+blockBytes-1)/blockBytes;tail_=0;
+  }
+  void reset(size_t bytes) {resize(bytes);protect(0,0,0);}
   void protect(uint64_t current,uint64_t adjacent,uint64_t drawing) {current_=current;adjacent_=adjacent;drawing_=drawing;}
   bool valid(size_t offset,uint32_t generation) const {
     const size_t i=offset/blockBytes;

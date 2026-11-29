@@ -84,6 +84,7 @@ class EpdiyDriver : public PanelDriver {
 
   const EpdiyConfig& _cfg;
   EpdiyHighlevelState _hl{};
+  bool _railsHeld = false;  // Owned by the presentation worker.
   bool _ready = false;
   bool _faulted = false;
   bool _panelKnown = false;  // false until a clear has put the glass in a known state

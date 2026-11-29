@@ -47,7 +47,8 @@ class StorageFile {
   void flush() { sync(); }
   bool getName(char*, size_t) const;
   StorageFile openNextFile();
-  bool iterationFailed() const;
+  bool iterationFailed() const { return errorCode()!=0; }
+  int errorCode() const;
   StorageVolume volume() const { return volume_; }
  private:
   friend class VolumeStorage;
@@ -60,7 +61,7 @@ class StorageFile {
   oflag_t flags_ = O_RDONLY;
   int descriptor_ = -1;
   void* directory_ = nullptr;
-  bool iterationError_ = false;
+  int iterationError_ = 0;
   std::string path_;
 };
 class VolumeStorage {
@@ -68,6 +69,11 @@ class VolumeStorage {
   static VolumeStorage& instance();
   bool begin();
   bool mount(StorageVolume);
+  void pollRemovable();
+  static bool supported(StorageVolume);
+  // The content volume is selected by installed hardware, even while media is offline.
+  static StorageVolume contentVolume();
+  static const char* root(StorageVolume);
   bool ready(StorageVolume) const;
   bool ready() const { return ready(StorageVolume::Tf) || ready(StorageVolume::Internal); }
   // Only the S31 LCD + native SDMMC backend is eligible for the separately

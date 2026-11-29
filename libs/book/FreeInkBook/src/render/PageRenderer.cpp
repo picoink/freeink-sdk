@@ -65,10 +65,23 @@ inline void setBlack(const FrameTarget& t, int32_t x, int32_t y) {
       static_cast<uint8_t>(~(0x80u >> (px & 7)));
 }
 
+inline void putGray4(const FrameTarget& t,int32_t x,int32_t y,uint8_t luminance,bool darken) {
+  auto& dst=t.framebuffer[y*t.widthBytes+(x>>1)];
+  const unsigned shift=(x&1)?0:4;
+  const uint8_t level=(unsigned(luminance)+8)/17;
+  if(!darken || level<((dst>>shift)&15))
+    dst=(dst&~(15u<<shift)) | (level<<shift);
+}
+
 // Applies one glyph coverage sample (0 = transparent, 255 = full ink).
 inline void inkPixel(const FrameTarget& t, int32_t x, int32_t y, uint8_t coverage) {
   if (coverage == 0) return;
   switch (t.format) {
+    case FrameFormat::Gray4: {
+      int32_t px,py;
+      if(toPanel(t,x,y,px,py))putGray4(t,px,py,255-coverage,true);
+      break;
+    }
     case FrameFormat::Gray8: {
       int32_t px, py;
       if (!toPanel(t, x, y, px, py)) return;
@@ -95,6 +108,30 @@ inline void inkPixel(const FrameTarget& t, int32_t x, int32_t y, uint8_t coverag
   }
 }
 
+// Merge two physical pixels per PSRAM byte. Coverage uses the same rounding
+// as putGray4; an uncovered nibble must retain its previous luminance.
+inline uint8_t glyphLevel(uint8_t coverage) {
+  return uint8_t((263u-coverage)/17u);
+}
+void packedGlyphRow(uint8_t* row,int32_t x,const uint8_t* coverage,int32_t step,int32_t count) {
+  uint8_t* out=row+(x>>1);
+  int32_t column=0;
+  if(x&1) {
+    if(coverage[0]) *out=uint8_t((*out&0xf0)|std::min<unsigned>(*out&15,glyphLevel(coverage[0])));
+    ++out;++column;
+  }
+  for(;column+1<count;column+=2,++out) {
+    const uint8_t high=coverage[column*step],low=coverage[(column+1)*step];
+    if(!(high|low))continue;
+    if((high&low)==255){*out=0;continue;}
+    const uint8_t old=*out;
+    *out=uint8_t(std::min<unsigned>(old>>4,glyphLevel(high))<<4 |
+                 std::min<unsigned>(old&15,glyphLevel(low)));
+  }
+  if(column<count && coverage[column*step])
+    *out=uint8_t(std::min<unsigned>(*out>>4,glyphLevel(coverage[column*step]))<<4 | (*out&15));
+}
+
 void grayGlyph(const FrameTarget& t, const GlyphBitmap& glyph, int32_t x, int32_t y) {
   const bool portrait=t.rotation==FrameRotation::Portrait || t.rotation==FrameRotation::PortraitInverted;
   const int32_t left=std::max<int32_t>(0,x),top=std::max<int32_t>(0,y);
@@ -117,7 +154,12 @@ void grayGlyph(const FrameTarget& t, const GlyphBitmap& glyph, int32_t x, int32_
   // Clip/rotate once per glyph and preserve the scalar minimum-luminance blend.
   for(int32_t row=0;row<rows;++row) {
     const auto* source=glyph.pixels+start+row*rowStep;
-    auto* destination=t.framebuffer+(py+row)*t.widthBytes+px;
+    auto* physicalRow=t.framebuffer+(py+row)*t.widthBytes;
+    if(t.format==FrameFormat::Gray4) {
+      packedGlyphRow(physicalRow,px,source,columnStep,columns);
+      continue;
+    }
+    auto* destination=physicalRow+px;
     for(int32_t column=0;column<columns;++column) {
       const auto coverage=source[column*columnStep];
       if(coverage==255)destination[column]=0;
@@ -164,11 +206,12 @@ struct ImageBlit {
   static bool onRow(void* user, uint16_t rowY, const uint8_t* gray, uint16_t width) {
     ImageBlit* self = static_cast<ImageBlit*>(user);
     const FrameTarget& t = *self->target;
-    if (t.format == FrameFormat::Gray8) {
+    if (t.format == FrameFormat::Gray8 || t.format == FrameFormat::Gray4) {
       for (uint16_t i = 0; i < width; ++i) {
         int32_t px, py;
         if (toPanel(t, self->x + i, self->y + rowY, px, py)) {
-          t.framebuffer[py * t.widthBytes + px] = gray[i];
+          if(t.format==FrameFormat::Gray4)putGray4(t,px,py,gray[i],false);
+          else t.framebuffer[py * t.widthBytes + px] = gray[i];
         }
       }
       return true;
@@ -196,9 +239,17 @@ struct ImageBlit {
 
 uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const FrameTarget& target,
                                   uint32_t* firstMissingOut) {
-  uint32_t missing = 0;
-  for (uint16_t r = 0; r < page.runCount; ++r) {
-    const PageTextRun& run = page.runs[r];
+  TextRenderCursor cursor;
+  renderTextRuns(page,fonts,target,cursor);
+  if(cursor.missing && firstMissingOut)*firstMissingOut=cursor.firstMissing;
+  return cursor.missing;
+}
+
+bool PageRenderer::renderTextRuns(const Page& page,FontChain& fonts,const FrameTarget& target,
+                                  TextRenderCursor& cursor,bool (*proceed)(void*),void* context) {
+  for (;cursor.nextRun<page.runCount;++cursor.nextRun) {
+    if(proceed && !proceed(context))return false;
+    const PageTextRun& run = page.runs[cursor.nextRun];
     int32_t penX = run.x;
     uint32_t i = 0;
     uint32_t prev = 0;
@@ -209,7 +260,7 @@ uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const Fram
       RenderFont* font = fonts.fontFor(cp, run.styleFlags, &faceFlags);
       const GlyphBitmap* glyph = font != nullptr ? font->rasterize(cp, run.sizePx) : nullptr;
       if (glyph == nullptr && cp != ' ' && cp != 0xA0) {
-        if (missing++ == 0 && firstMissingOut != nullptr) *firstMissingOut = cp;
+        if (cursor.missing++ == 0) cursor.firstMissing = cp;
         // Preserve the missing-codepoint report while making genuine font gaps
         // visible. The owning service rejects transient font failures.
         const int w=std::max<int>(4,run.sizePx/2), h=std::max<int>(4,run.sizePx*3/4);
@@ -223,7 +274,7 @@ uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const Fram
         const int strikes =
             (run.styleFlags & StyleBold) != 0 && (faceFlags & StyleBold) == 0 ? 2 : 1;
         for (int s = 0; s < strikes; ++s) {
-          if(target.format==FrameFormat::Gray8) {
+          if(target.format==FrameFormat::Gray8 || target.format==FrameFormat::Gray4) {
             grayGlyph(target,*glyph,penX+glyph->xoff+s,run.baselineY+glyph->yoff);
             continue;
           }
@@ -247,7 +298,7 @@ uint32_t PageRenderer::renderText(const Page& page, FontChain& fonts, const Fram
       }
     }
   }
-  return missing;
+  return true;
 }
 
 BookStatus PageRenderer::renderImages(const Page& page, BookSource& source,
