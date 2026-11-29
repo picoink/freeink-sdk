@@ -272,10 +272,7 @@ class InputManager {
   // Configure before starting polling. Existing consumers retain the 700 ms default.
   void setHomeLongPressMs(uint32_t ms) { if (!_asyncTask) homeLongPressMs_ = ms ? ms : 1; }
   bool popEvent(freeink::OrderedInput&);
-  static bool hasOuterKeyLauncherChord() { return false; }
-  static bool hasCenterKeyLauncherHold() {
-    return BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Cst836u;
-  }
+  static auto launcherGesture() { return BoardConfig::ACTIVE.launcherGesture; }
   bool wasLauncherRequested() const { return launcherRequested_; }
   // Cooperatively stop between polls, never while the worker owns the I2C bus.
   // On timeout the worker/queues remain owned; do not power down peripherals.

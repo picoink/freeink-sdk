@@ -875,6 +875,8 @@ struct HapticConfig {
   uint32_t pwmFrequency = 20000;
 };
 
+enum class LauncherGesture : uint8_t { None, CenterHold, ShortcutDoublePress };
+
 struct BoardProfile {
   Board board;
   const char* name;
@@ -963,6 +965,11 @@ struct BoardProfile {
   // icon sizes) for panels much denser than the ~220-235 PPI the themes were
   // drawn for. 1.0 = the themes' own pixel sizes.
   float layoutScale = 1.0f;
+  LauncherGesture launcherGesture = LauncherGesture::None;
+  uint16_t chargeLevelsMa[4]{};
+  uint8_t chargeLevelCount = 0;
+  uint16_t defaultChargeMa = 0;
+  bool powerKeyWake = false;
 };
 
 constexpr TouchConfig NO_TOUCH = {TouchController::None,
@@ -1859,6 +1866,9 @@ constexpr BoardProfile METALIO_EINK4_PLUS_BASE = {
 // The ~297 PPI 684x1216 portrait UI uses a 1.6x layout, sized on hardware.
 constexpr BoardProfile METALIO_EINK4_PLUS = [] {
   BoardProfile p = METALIO_EINK4_PLUS_BASE;
+  p.launcherGesture = LauncherGesture::ShortcutDoublePress;
+  p.chargeLevelsMa[0]=500; p.chargeLevelsMa[1]=1000; p.chargeLevelsMa[2]=1500;
+  p.chargeLevelCount=3; p.defaultChargeMa=1000; p.powerKeyWake=true;
   p.audio = {AudioOutput::MetalioModule, 42, 43, 44, PIN_UNASSIGNED, PIN_UNASSIGNED, true,
              PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 0, PIN_UNASSIGNED};
   p.mic = {MicInput::MetalioModule, 42, 45, PIN_UNASSIGNED, true};
@@ -1878,6 +1888,7 @@ constexpr BoardProfile READ_PICO = [] {
 #if FREEINK_DEVICE_READ_PICO
   p.touch.reports = &freeink::read_pico::touchReports;
 #endif
+  p.launcherGesture = LauncherGesture::CenterHold; p.powerKeyWake=true;
   return p;
 }();
 

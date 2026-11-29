@@ -70,6 +70,10 @@ class VolumeStorage {
   bool begin();
   bool mount(StorageVolume);
   void pollRemovable();
+  static bool supported(StorageVolume);
+  // The content volume is selected by installed hardware, even while media is offline.
+  static StorageVolume contentVolume();
+  static const char* root(StorageVolume);
   bool ready(StorageVolume) const;
   bool ready() const { return ready(StorageVolume::Tf) || ready(StorageVolume::Internal); }
   // Only the S31 LCD + native SDMMC backend is eligible for the separately

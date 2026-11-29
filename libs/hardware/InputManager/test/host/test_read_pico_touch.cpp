@@ -27,7 +27,7 @@ int main() {
   input.begin();
   input.setHomeLongPressMs(500);
   assert(input.hasTouch() && input.supportsMultiTouch());
-  assert(input.hasCenterKeyLauncherHold() && !input.hasOuterKeyLauncherChord());
+  assert(input.launcherGesture() == BoardConfig::LauncherGesture::CenterHold);
   contacts = 1;
   frame[0] = {7, 0, 1215};
   advance(input);

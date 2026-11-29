@@ -56,7 +56,9 @@ void InputManager::pollHomeLocked() {
   if (running_ && homeArmed_ && !homeLongFired_ && homeHeldLocked() &&
       millis() - homeAt_ >= homeLongPressMs_) {
     if (homes_.size() < 16) homes_.push_back(true);
-    freeink::OrderedInput e{}; e.kind = freeink::OrderedInput::Home; e.pressed = true; publishEventLocked(e);
+    freeink::OrderedInput e{};
+    e.kind = launcherGesture()==BoardConfig::LauncherGesture::CenterHold ? freeink::OrderedInput::Launcher : freeink::OrderedInput::Home;
+    e.pressed = true; publishEventLocked(e);
     homeLongFired_ = true;
   }
 }
@@ -73,7 +75,7 @@ void InputManager::updateButtonsLocked() {
     if (down != pressed_[key] && running_) {
       if (edges_.size() < 32) edges_.push_back({uint32_t(millis()), uint8_t(key), down});
       else edgeOverflow_ = true;
-      freeink::OrderedInput e{}; e.kind = key == BTN_CONFIRM ? freeink::OrderedInput::Shortcut : freeink::OrderedInput::Key; e.button = key; e.pressed = down; publishEventLocked(e);
+      freeink::OrderedInput e{}; e.kind = key == BTN_CONFIRM && launcherGesture() == BoardConfig::LauncherGesture::ShortcutDoublePress ? freeink::OrderedInput::Shortcut : freeink::OrderedInput::Key; e.button = key; e.pressed = down; publishEventLocked(e);
     }
     if (down && !pressed_[key]) {
       if (running_ && keys_.size() < 32) keys_.push_back(key);

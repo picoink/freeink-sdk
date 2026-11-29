@@ -419,7 +419,7 @@ void InputManager::asyncPoll() {
         freeink::OrderedInput e{};
         e.kind = freeink::OrderedInput::Key;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-        if (BoardConfig::isMetalioEInk4Plus() && b == BTN_CONFIRM) e.kind = freeink::OrderedInput::Shortcut;
+        if (launcherGesture() == BoardConfig::LauncherGesture::ShortcutDoublePress && b == BTN_CONFIRM) e.kind = freeink::OrderedInput::Shortcut;
 #endif
         e.button = b;
         e.pressed = event.pressed;
@@ -2389,7 +2389,7 @@ void InputManager::pollCst836u(unsigned long now) {
   auto finishSingle = [&]() {
     if (bezel_ == Bezel::Middle && !touchHomeKeyLongFired) {
       // A delayed poll can first observe the hold threshold on release.
-      if (uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_) launcherRequested_ = true;
+      if (launcherGesture() == BoardConfig::LauncherGesture::CenterHold && uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_) launcherRequested_ = true;
       else touchHomeKeyTapEvent = true;
     }
     if (bezel_ == Bezel::Left || bezel_ == Bezel::Right) {
@@ -2434,7 +2434,7 @@ void InputManager::pollCst836u(unsigned long now) {
       bezel_ = Bezel::Blocked;
       touchHomeKeyDown = false;
     }
-    if (touchHomeKeyDown && !touchHomeKeyLongFired && uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_)
+    if (launcherGesture() == BoardConfig::LauncherGesture::CenterHold && touchHomeKeyDown && !touchHomeKeyLongFired && uint32_t(now - touchHomeKeyDownAt) >= homeLongPressMs_)
       launcherRequested_ = touchHomeKeyLongFired = true;
     return;
   }

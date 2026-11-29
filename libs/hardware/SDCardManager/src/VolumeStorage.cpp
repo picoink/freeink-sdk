@@ -1,5 +1,6 @@
 #include <VolumeStorage.h>
 #include <SDCardManager.h>
+#include <BoardConfig.h>
 #include <cstring>
 #include <utility>
 #include <ResourceCoordinator.h>
@@ -48,7 +49,7 @@ bool VolumeStorage::begin() {
 }
 bool VolumeStorage::mount(StorageVolume volume) {
   Lock lock(storageMutex());
-  if(!writeAllowed())return false;
+  if(!supported(volume) || !writeAllowed())return false;
   if (reserved_[unsigned(volume)] || users_[unsigned(volume)]) return false;
   if (volume == StorageVolume::Tf) return SdMan.begin();
 #ifdef INTERNAL_FS
@@ -57,9 +58,25 @@ bool VolumeStorage::mount(StorageVolume volume) {
 #endif
   return internalReady_;
 }
+bool VolumeStorage::supported(StorageVolume volume) {
+  if (volume==StorageVolume::Tf) {
+    return BoardConfig::ACTIVE.sd.cs>=0 || BoardConfig::ACTIVE.sdmmc.busWidth!=0;
+  }
+#ifdef INTERNAL_FS
+  return volume==StorageVolume::Internal;
+#else
+  return false;
+#endif
+}
+StorageVolume VolumeStorage::contentVolume() {
+  return supported(StorageVolume::Tf) ? StorageVolume::Tf : StorageVolume::Internal;
+}
+const char* VolumeStorage::root(StorageVolume volume) {
+  return volume==StorageVolume::Tf ? "/tf" : "/internal";
+}
 bool VolumeStorage::ready(StorageVolume volume) const {
   Lock lock(storageMutex());
-  return !reserved_[unsigned(volume)] && (volume == StorageVolume::Tf ? SdMan.ready() : internalReady_);
+  return supported(volume) && !reserved_[unsigned(volume)] && (volume == StorageVolume::Tf ? SdMan.ready() : internalReady_);
 }
 StorageVolume VolumeStorage::defaultVolume() const {
   return ready(StorageVolume::Tf) ? StorageVolume::Tf : StorageVolume::Internal;
