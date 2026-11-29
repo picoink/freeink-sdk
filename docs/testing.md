@@ -265,7 +265,7 @@ sh libs/hardware/InputManager/test/host/run_async.sh
 sh libs/hardware/AudioManager/test/host/run_metalio.sh
 python3 libs/hardware/Rtc/test/host/run.py
 sh libs/hardware/SDCardManager/test/host/run_native.sh
-sh libs/hardware/UsbMassStorage/test/host/run.sh
+sh libs/hardware/UsbMassStorage/test/picoink/run.sh
 ```
 
 The async input and USB tests run production worker/callback code on real host
