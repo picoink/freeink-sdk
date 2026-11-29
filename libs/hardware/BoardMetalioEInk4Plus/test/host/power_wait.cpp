@@ -20,13 +20,13 @@ int main() {
   bool good=true, startupOk=true;
   auto power=[&](bool held) {
     return freeink::metalio::ensurePanelPower(held, [&] { return good; },
-        [&] { ++starts; return startupOk; }, [&] { ++discharges; },
+        [&] { assert(waits == discharges); ++starts; return startupOk; }, [&] { ++discharges; },
         [&](uint32_t ms) { assert(ms==100); ++waits; });
   };
   assert(power(false) && power(true) && starts==1 && discharges==0);
   good=false;
   assert(power(true) && starts==2 && discharges==1);
   startupOk=false;
-  assert(!power(true) && starts==6 && discharges==6 && waits==4);
+  assert(!power(true) && starts==6 && discharges==6 && waits==6);
   puts("TPS65185 startup: minimum I2C delay, NACK retry, power-good deadline and timer wrap passed");
 }

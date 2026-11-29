@@ -21,14 +21,17 @@ bool waitTpsReady(Clock clock, Delay delay, Ready ready, uint32_t timeout,
 // rail through the same discharge and startup sequence used after a cold boot.
 template<class Good, class Start, class Off, class Delay>
 bool ensurePanelPower(bool held, Good powerGood, Start start, Off off, Delay delay) {
+  auto discharge = [&] {
+    off();
+    delay(100);
+  };
   if (held) {
     if (powerGood()) return true;
-    off();
+    discharge();
   }
   for (int attempt = 0; attempt < 4; ++attempt) {
     if (start()) return true;
-    off();
-    delay(100);
+    discharge();
   }
   return false;
 }
