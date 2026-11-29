@@ -48,6 +48,8 @@ int main() {
   disk.syncOk = false;
   assert(!stopCallback(0, false, true) && usb.state() == UsbMassStorageState::IoError);
   disk.syncOk = true;
+  assert(!stopCallback(0, false, true)); // Latched until the session ends.
+  assert(usb.end() && usb.begin(&disk)); mounted = true;
   assert(stopCallback(0, false, true) && usb.state() == UsbMassStorageState::Ejected);
   assert(writeCallback(0, 0, payload.data(), 512) == -1);
   usb.end();

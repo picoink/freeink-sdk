@@ -24,7 +24,7 @@ const EpdiyConfig& readPicoEpdiyConfig() {
         .deferredRefresh = true,
         .fullRefreshWaveform = &MY_WAVEFORM,
         .railsReady = read_pico_rails_on,
-        .railsIdleMs = 8000,
+        .railsIdleMs = kReadingRailsIdleMs,
     };
   }();
   return config;

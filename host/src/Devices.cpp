@@ -252,9 +252,15 @@ bool UsbMassStorage::begin(FsBlockDeviceInterface* d, uint16_t sectorSize) {
   setDevice("usb_state", number(int(UsbMassStorageState::WaitingForHost)));
   return true;
 }
-void UsbMassStorage::end() {
+bool UsbMassStorage::end() {
+  if (!_active) return true;
+  if (fault("usb_flush")) {
+    setDevice("usb_state", number(int(UsbMassStorageState::IoError)));
+    return false;
+  }
   _active = false;
   setDevice("usb_state", number(0));
+  return true;
 }
 UsbMassStorageState UsbMassStorage::state() const {
   return _active ? static_cast<UsbMassStorageState>(int(deviceNumber("usb_state", 1)))

@@ -1,4 +1,3 @@
-// Shared stale-input and bounded reconnect work; included inside poll().
   // Held-key release. Page-turner remotes stream a held key (and many omit a clean
   // release frame), so we do NOT synthesize host-side auto-repeat — that turned one
   // tap into dozens of page turns. Instead, when reports stop arriving, age the held
@@ -38,9 +37,32 @@
     --g_selectedAttemptsLeft;
   }
   portEXIT_CRITICAL(&g_mux);
+
+  // Bonded pick: scan, and connect to the bond heard advertising.
+  char picked[sizeof(g_candidateAddr)] = {0};
+  bool scanForBonds = false;
+  portENTER_CRITICAL(&g_mux);
+  const bool bondedArmed = g_bondedArmed;
+  if (bondedArmed && !connected_ && !g_connecting) {
+    const uint32_t now = millis();
+    if (g_candidateAddr[0] && (g_candidateReady || now - g_candidateFirstMs >= kPriorityWaitMs)) {
+      g_candidateReady = true;
+      if (now - g_lastReconnectMs >= kReconnectBackoffMs) memcpy(picked, g_candidateAddr, sizeof(picked));
+    }
+    scanForBonds = !picked[0] && !scanning_ && now - g_bondedStartedMs < kSelectedReconnectWindowMs;
+  }
+  portEXIT_CRITICAL(&g_mux);
+  if (picked[0]) {
+    stopScan();
+    connectInternal(picked, /*explicitRequest=*/false);
+  } else if (scanForBonds && begun_) {
+    startBondScan();
+  }
+
   if (selected[0]) {
     connectInternal(selected, /*explicitRequest=*/false);
-  } else if (!planArmed && g_autoReconnect && !connected_ && !g_connecting && !scanning_ && bondCount_ > 0) {
+  } else if (!planArmed && !bondedArmed && g_autoReconnect && !connected_ && !g_connecting && !scanning_ &&
+             bondCount_ > 0) {
     const uint32_t now = millis();
     if (now - g_lastReconnectMs > kReconnectBackoffMs) {
       g_lastReconnectMs = now;

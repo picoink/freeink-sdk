@@ -14,6 +14,18 @@ Checks that native USB Serial/JTAG output is serviced without a blocking flush,
 and that UART, TinyUSB, Sticky's UART bridge, and simulator builds remain no-ops.
 Device tests must also verify timely acknowledgements and intact transfer data.
 
+## Paper Mono bring-up
+
+```sh
+python3 libs/hardware/BoardConfig/test/host/run_papermono_boot.py
+```
+
+Runs `PaperMonoBoard.h` against a model PMIC and IO expander. An expander that
+misses its first probes after a PMIC restart must still come up within the boot
+wait, whichever manager starts first. A failed setup must stay cached, so no rail
+in use is switched off later, and the power button must keep working. A failed
+expander read or mode write must not leave the touch controller in reset.
+
 ## UI, books, credentials, and input
 
 ```sh
@@ -23,8 +35,14 @@ sh libs/book/ContentProtection/test/host/run.sh
 sh libs/hardware/InputManager/test/host/run.sh
 sh libs/hardware/InputManager/test/host/run_metalio.sh
 sh libs/hardware/InputManager/test/host/run_async.sh
+
+sh libs/hardware/InputManager/test/host/run_papermono.sh
 sh libs/hardware/HapticManager/test/host/run.sh
 ```
+
+The Paper Mono input suite disables touch and models PMIC click reports. It checks
+that delayed polling does not lengthen clicks and that two-button Power chords
+retain their hold duration, including clicks that overlap a chord.
 
 The book suite also needs `zip`. It uses `sips` or ImageMagick's `convert` for
 JPEG fixtures and optionally Pillow for progressive JPEG fixtures; the related
@@ -103,6 +121,17 @@ profile against a model CW2015: the battery-profile check and upload sequence,
 the voltage and percentage conversion, and the ADC fallback when no gauge
 answers.
 
+The battery suite also covers Picco's SGM41562 status as a single register
+snapshot, three-conversion ADC median, charging endpoint and completion state,
+and the allocation-free `BatteryEstimate` presentation filter. The estimator
+checks include unplug settling, low-voltage correction, failed samples, sleep
+reconciliation and retained-state validation.
+The flash-at-near-full regression covers a 4.340 V cell still reporting active
+charging: its stock voltage estimate can reach 100% without inventing charger
+completion. Lower voltage held on USB alone does not become full over time.
+These are model checks; actual voltage calibration, charge termination and power
+usage still need a Picco.
+
 ## Motion sensors
 
 ```sh
@@ -122,6 +151,7 @@ the configuration file, so the sensor's data path still needs a device.
 ```sh
 sh libs/font/FreeInkFont/test/host/run.sh
 sh libs/font/FreeInkFont/test/host/run_ligature.sh
+sh libs/font/FreeInkFont/test/host/run_gpos.sh
 ```
 
 Covers `FtFont::RenderOptions` (every `HintingMode` plus monochrome) against a
@@ -136,6 +166,11 @@ Covers `FtFont::ligature()`/`ligatureGlyphId()` (GSUB-based) against a real
 bundled font: exact-value assertions for the five standard Latin ligatures,
 the codepoint-vs-glyph-ID contract boundary, deinit()/re-init cache
 invalidation, and a null-pointer safety check on `Gsub::LigatureGlyphId`.
+
+The GPOS suite covers pair formats and extension lookups, GDEF-based LookupFlag
+filtering (glyph classes, mark attachment classes, and mark filtering sets), and
+truncated/corrupt tables under ASan/UBSan. It checks resident and streamed kerning,
+the combined GPOS/GDEF stream budget, and cache release/reinitialization.
 
 ## BLE HID host
 
@@ -169,8 +204,10 @@ sh libs/hardware/FrontlightManager/test/host/run.sh
 Compiles the Picco frontlight backend and real board profile against a register
 model with a wake-settling interval. Covers the first nonzero brightness write,
 off/on level restoration, warm/cool channels, slider updates without repeated
-wake delays, and retry after a failed wake transaction. Physical light output
-and the actual controller settling time still require a device check.
+wake delays, and retry after a failed wake transaction. Sweeps brightness in both
+directions at all 101 warmth settings, checking fine PWM steps, minimum and maximum
+output, disabled channels at zero PWM, and restoration after off/on. Physical light
+output and the actual controller settling time still require a device check.
 
 ## Display drivers
 
@@ -182,6 +219,7 @@ python3 libs/display/FreeInkDisplay/test/host/run_uc8279.py
 python3 libs/display/FreeInkDisplay/test/host/run_uc8279c_a4.py
 python3 libs/display/FreeInkDisplay/test/host/run_uc8253_power.py
 python3 libs/display/FreeInkDisplay/test/host/run_picco.py
+python3 libs/display/FreeInkDisplay/test/host/run_e1001.py
 ```
 
 These compile production drivers against recording buses. The Pro suite also
@@ -265,7 +303,7 @@ sh libs/hardware/InputManager/test/host/run_async.sh
 sh libs/hardware/AudioManager/test/host/run_metalio.sh
 python3 libs/hardware/Rtc/test/host/run.py
 sh libs/hardware/SDCardManager/test/host/run_native.sh
-sh libs/hardware/UsbMassStorage/test/picoink/run.sh
+sh libs/hardware/UsbMassStorage/test/run_all.sh
 ```
 
 The async input and USB tests run production worker/callback code on real host
@@ -609,3 +647,49 @@ storage flag at boot. ResourceMemory places its existing zero-initialized Owner
 slot in a real aligned TLS data section, with no extra per-task bytes. Build
 validation remains necessary if a consumer changes linker scripts or introduces
 larger-alignment task locals. This is separate from TLS network encryption.
+
+## OPDS authentication
+
+```sh
+sh libs/network/Opds/test/host/run.sh
+```
+
+Requires host Expat headers and library. Runs the production OPDS client and
+parsers with a scripted transport under ASan/UBSan. Covers guest-view catalogs
+that need the login sent first, protected acquisitions, Basic challenge headers
+and OPDS documents, rejected credentials, OAuth login/refresh (including after
+a rejected first Basic), and cross-origin challenge rejection. Device
+tests must still verify the consumer's download retry, cancellation, and heap.
+
+## SD save recovery and USB Drive
+
+```sh
+sh libs/hardware/SDCardManager/test/host/run.sh
+sh libs/hardware/UsbMassStorage/test/host/run.sh
+```
+
+The SD suite interrupts every save mutation and injects short writes, failed
+sync/close, failed publication and failed recovery. It checks the previous
+contents, unrelated files and successful retry. Its in-memory filesystem models
+individual operations, so power interruption inside FAT sector updates still
+requires device validation.
+
+The USB suite runs production callbacks with a model card and USB stack. It
+checks partial-sector writes and one multi-sector device call plus one checked
+sync for each aligned write buffer. Invalid ranges and read/write/sync failures
+latch `IoError` and reject subsequent I/O until a successful end/begin cycle.
+It also checks failed-eject and shutdown retry, host suspend, teardown concurrent
+with an active write, and switching between 512-byte TF and 4096-byte internal
+media with different capacities in one boot. Late callbacks must be
+rejected before touching the card.
+
+The checked write sync is retained because Arduino USBMSC exposes no
+SYNCHRONIZE CACHE callback. Current SDCardManager transports use shared SPI
+(which already stops each multi-sector write) or synchronous SDMMC, making this
+sync a no-op. A future dedicated-SPI or buffered block device must finish each
+USB write buffer before acknowledging it; deferring sync until eject would
+weaken the write-through contract. Eject and teardown also check sync before
+releasing storage ownership.
+
+Real-device checks must include host sleep/resume, clean eject, slow writes and
+SPI/SDMMC card flush failures.

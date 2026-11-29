@@ -7,6 +7,8 @@
 
 namespace freeink {
 
+inline constexpr uint32_t kReadingRailsIdleMs = 8000;
+
 // Board wiring for EpdiyDriver. The board owns its EPDiy board definition
 // (power sequencing, LCD bus pins and timing); the SDK owns the framebuffer
 // conversion and refresh policy. Geometry comes from the ACTIVE BoardProfile and

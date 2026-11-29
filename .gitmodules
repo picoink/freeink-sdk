@@ -4,4 +4,4 @@
 [submodule "libs/display/epdiy"]
 	path = libs/display/epdiy
 	url = https://github.com/picoink/epdiy.git
-	branch = picoink
+	branch = develop

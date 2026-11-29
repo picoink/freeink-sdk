@@ -3,10 +3,8 @@
 // the battery gauge here). Two transfers in flight at once fail with ESP_ERR_INVALID_STATE, so
 // every helper holds this lock for one complete transfer. Recursive: helpers may nest.
 //
-// Only the Metalio boards enable it (see metalio::ensureBooted() and
-// metalio_plus::ensureBooted()); on every other board it does
-// nothing until it has been tested there.
-#if defined(ESP_PLATFORM) && (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
+// These boards share the control bus with background tasks.
+#if defined(ESP_PLATFORM) && (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_EEGO_A4)
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 

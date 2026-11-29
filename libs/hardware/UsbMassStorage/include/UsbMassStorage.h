@@ -2,7 +2,7 @@
 
 // USB Mass Storage ("USB Transfer" mode): exposes a block device (the SD card)
 // to a USB host as a removable disk. The owner must suspend all filesystem use
-// before begin() and must reboot/remount after the host ejects or disconnects.
+// before begin() and must remount after the host ejects or disconnects.
 
 #include <BoardConfig.h>
 
@@ -31,7 +31,9 @@ class UsbMassStorage {
  public:
   // Logical sectors must match the backend (TF: 512; wear-levelled FAT: 4096).
   bool begin(FsBlockDeviceInterface* dev, uint16_t sectorSize = 512);
-  void end();
+  // Drain accepted callbacks and flush the card. A failed flush retains the
+  // session for a retry; the caller must keep the device alive and avoid reset.
+  bool end();
 
   bool active() const { return _active; }
   UsbMassStorageState state() const;
@@ -47,14 +49,16 @@ class UsbMassStorage {
   // and is unaffected.
   //
   // A host suspending an idle bus looks identical, so this is a HINT, not a
-  // verdict: callers must require it to persist before acting on it, and should
-  // prefer a physical VBUS reading where the board has one.
+  // verdict. Suspend must not end a mounted session; prefer a physical VBUS
+  // reading where the board has one.
   bool hostSuspended() const;
   // Soft-disconnect the USB device from the host. Call from application/task
   // context, never from an MSC callback; end() still owns final teardown.
   bool disconnectHost() const;
 
   // Called by the TinyUSB callbacks to publish the most recent host event.
+  // Any invalid request or I/O failure latches IoError and blocks further I/O
+  // until a successful end()/begin() cycle; it is not a per-command warning.
   void markConnected() const;
   void markAccessed() const;
   void markEjected() const;
@@ -66,7 +70,7 @@ class UsbMassStorage {
   // best-effort byte-sized write.
   mutable std::atomic<UsbMassStorageState> _state{UsbMassStorageState::Idle};
   mutable std::atomic<bool> _hostSeen{false};
-  bool _active = false;
+  std::atomic<bool> _active{false};
 };
 
 }  // namespace freeink

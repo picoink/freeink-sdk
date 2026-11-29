@@ -172,17 +172,17 @@ bool powerOnOnce(epd_ctrl_state_t* state) {
   return true;
 }
 
+bool railsReady() {
+  uint8_t pg = 0;
+  return gPowered && mp::tpsPowerGood() && mp::tpsRead(TPS_REG_PG, pg) && (pg & 0xFA) == 0xFA;
+}
+
 void boardPowerOn(epd_ctrl_state_t* state) {
-  // Initial attempt plus three complete power-cycle retries, as the vendor does.
-  for (int attempt = 0; attempt <= 3; ++attempt) {
-    if (powerOnOnce(state)) {
-      gPowered = true;
-      return;
-    }
-    boardPowerOff(state);
-    delay(100);
-  }
-  log_e("[epd] TPS65185 power-on failed");
+  gPowered = metalio::ensurePanelPower(gPowered, railsReady,
+      [state] { return powerOnOnce(state); },
+      [state] { boardPowerOff(state); },
+      [](uint32_t ms) { delay(ms); });
+  if (!gPowered) log_e("[epd] TPS65185 power-on failed");
 }
 
 void boardMeasureVcom(epd_ctrl_state_t* state) { (void)state; }
@@ -227,7 +227,7 @@ const EpdiyConfig& metalioEInk4PlusEpdiyConfig() {
   static EpdiyConfig config = [] {
     my_waveform_init();  // must precede epd_hl_init()
     return EpdiyConfig{&kBoard, &E0470A14_AF, my_waveform_fast(), EPD_LUT_4K, 1200, 25, true,
-                      &MY_WAVEFORM, MODE_GC16, readingGl4()};
+                      &MY_WAVEFORM, MODE_GC16, readingGl4(), railsReady, kReadingRailsIdleMs};
   }();
   return config;
 }

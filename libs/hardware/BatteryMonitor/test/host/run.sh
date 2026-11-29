@@ -32,3 +32,6 @@ c++ -std=c++17 -Wall -Wextra -Werror \
 c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -DFREEINK_DEVICE_METALIO_EINK4_PLUS=1 \
   -Istubs -I../../../InputManager/test/host/metalio_stubs -I../../../BoardConfig/include test_cx25601n.cpp -o "$BUILD_DIR/cx25601n"
 "$BUILD_DIR/cx25601n"
+c++ -std=c++17 -Wall -Wextra -Werror -I../../include \
+  test_estimate.cpp -o "$BUILD_DIR/test_estimate"
+"$BUILD_DIR/test_estimate"
