@@ -32,6 +32,10 @@ class ProgressiveJpeg {
   // store. Unsupported for anything but a progressive Huffman JPEG.
   // Block averages retain only the luma DC value for low-memory thumbnails.
   Status begin(ReadFn read, void* ctx, bool blockAverages = false);
+  // Try full detail first, then block averages if the workspace cannot fit.
+  // The coefficient store and output rows are reserved before any pixels are emitted.
+  Status beginAdaptive(ReadFn read, void* ctx, size_t workspaceBudget);
+  size_t workspaceBytes() const { return _workspaceBytes; }
   uint16_t width() const { return _width; }
   uint16_t height() const { return _height; }
   // Bytes begin() needs for the coefficient store of a w x h image.
@@ -45,7 +49,8 @@ class ProgressiveJpeg {
   struct Reader;
   struct Huff;
   struct Comp;
-  Status parse(Reader& r, bool headerOnly);
+  Status parse(Reader& r, bool headerOnly, bool adaptive = false, size_t budget = SIZE_MAX);
+  bool allocateWorkspace(uint8_t hmax, uint8_t vmax, size_t budget);
   void scan(Reader& r, const Comp* comps, uint8_t ns, const uint8_t* idx, const Huff& acTable, const Huff* dc,
             const uint8_t* td, uint8_t ss, uint8_t se, uint8_t ah, uint8_t al, uint16_t restartInterval,
             uint16_t mcusX, uint16_t mcusY);
@@ -58,6 +63,8 @@ class ProgressiveJpeg {
   uint16_t _blocksH = 0;
   bool _blockAverages = false;
   int16_t* _coef = nullptr;
+  uint8_t* _strip = nullptr;  // Tail of the coefficient allocation.
+  size_t _workspaceBytes = 0;
   uint16_t _qt[4][64] = {};  // quantizers in zigzag order
   uint8_t _lumaTq = 0;
 };

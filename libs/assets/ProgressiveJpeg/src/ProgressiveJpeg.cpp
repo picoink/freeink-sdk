@@ -249,6 +249,8 @@ ProgressiveJpeg::~ProgressiveJpeg() { release(); }
 void ProgressiveJpeg::release() {
   if (_coef) freeStore(_coef);
   _coef = nullptr;
+  _strip = nullptr;
+  _workspaceBytes = 0;
 }
 
 size_t ProgressiveJpeg::storeBytes(uint16_t w, uint16_t h, uint8_t hmax, uint8_t vmax, bool blockAverages) {
@@ -266,6 +268,25 @@ ProgressiveJpeg::Status ProgressiveJpeg::begin(ReadFn read, void* ctx, bool bloc
   return parse(r, true);
 }
 
+ProgressiveJpeg::Status ProgressiveJpeg::beginAdaptive(ReadFn read, void* ctx, size_t workspaceBudget) {
+  release();
+  _width = _height = 0;
+  _blockAverages = false;
+  Reader r(read, ctx);
+  return parse(r, true, true, workspaceBudget);
+}
+
+bool ProgressiveJpeg::allocateWorkspace(uint8_t hmax, uint8_t vmax, size_t budget) {
+  const size_t coefficients = storeBytes(_width, _height, hmax, vmax, _blockAverages);
+  const size_t rows = size_t(_blocksW) * 8 * (_blockAverages ? 1 : 8);
+  if (!coefficients || coefficients > budget || rows > budget - coefficients) return false;
+  _coef = static_cast<int16_t*>(allocStore(coefficients + rows));
+  if (!_coef) return false;
+  _strip = reinterpret_cast<uint8_t*>(_coef) + coefficients;
+  _workspaceBytes = coefficients + rows;
+  return true;
+}
+
 ProgressiveJpeg::Status ProgressiveJpeg::decode(ReadFn read, void* ctx, RowFn rowFn, void* user) {
   if (!_coef) return Status::Unsupported;
   memset(_coef, 0, static_cast<size_t>(_blocksW) * _blocksH * (_blockAverages ? 1 : 64) * sizeof(int16_t));
@@ -274,7 +295,7 @@ ProgressiveJpeg::Status ProgressiveJpeg::decode(ReadFn read, void* ctx, RowFn ro
   return status == Status::Ok ? emit(rowFn, user) : status;
 }
 
-ProgressiveJpeg::Status ProgressiveJpeg::parse(Reader& r, bool headerOnly) {
+ProgressiveJpeg::Status ProgressiveJpeg::parse(Reader& r, bool headerOnly, bool adaptive, size_t budget) {
   uint8_t soi[2];
   if (!r.bytes(soi, 2) || soi[0] != 0xFF || soi[1] != 0xD8) return r.ioError ? Status::IoError : Status::ParseError;
 
@@ -361,14 +382,15 @@ ProgressiveJpeg::Status ProgressiveJpeg::parse(Reader& r, bool headerOnly) {
       mcusX = static_cast<uint16_t>((w + 8 * hmax - 1) / (8 * hmax));
       mcusY = static_cast<uint16_t>((h + 8 * vmax - 1) / (8 * vmax));
       if (headerOnly) {
-        const size_t bytes = storeBytes(w, h, hmax, vmax, _blockAverages);
-        if (!bytes) return Status::OutOfMemory;
-        _coef = static_cast<int16_t*>(allocStore(bytes));
-        if (!_coef) return Status::OutOfMemory;
         _width = w;
         _height = h;
         _blocksW = static_cast<uint16_t>(mcusX * hmax);
         _blocksH = static_cast<uint16_t>(mcusY * vmax);
+        if (!allocateWorkspace(hmax, vmax, budget)) {
+          if (!adaptive) return Status::OutOfMemory;
+          _blockAverages = true;
+          if (!allocateWorkspace(hmax, vmax, budget)) return Status::OutOfMemory;
+        }
         return Status::Ok;
       }
       if (w != _width || h != _height || mcusX * hmax != _blocksW || mcusY * vmax != _blocksH)
@@ -530,8 +552,7 @@ void ProgressiveJpeg::scan(Reader& r, const Comp* comps, uint8_t ns, const uint8
 
 ProgressiveJpeg::Status ProgressiveJpeg::emit(RowFn rowFn, void* user) {
   const uint32_t stride = static_cast<uint32_t>(_blocksW) * 8;
-  uint8_t* strip = static_cast<uint8_t*>(allocStore(stride * 8));
-  if (!strip) return Status::OutOfMemory;
+  uint8_t* strip = _strip;
   Status status = Status::Ok;
   const uint16_t* qt = _qt[_lumaTq];
   for (uint32_t by = 0; by * 8 < _height && status == Status::Ok; ++by) {
@@ -550,7 +571,6 @@ ProgressiveJpeg::Status ProgressiveJpeg::emit(RowFn rowFn, void* user) {
       }
     }
   }
-  freeStore(strip);
   return status;
 }
 
