@@ -113,6 +113,11 @@ BookStatus ZipCatalog::locateCentralDirectory(BookSource& source, uint32_t* dirO
   uint64_t eocdPos = UINT64_MAX;
   uint64_t lowest = fileSize;  // lowest file offset scanned so far
   uint8_t window[4096 + 3];
+  // Most EPUBs have no ZIP comment. Avoid reading the final chapter or image
+  // merely to validate the catalog on a warm reopen.
+  uint8_t tail[kEocdMinSize];
+  if (readFully(source,fileSize-kEocdMinSize,tail,sizeof(tail)) &&
+      le32(tail)==kEocdSig && le16(tail+20)==0) eocdPos=fileSize-kEocdMinSize;
   while (eocdPos == UINT64_MAX && (fileSize - lowest) < maxBack) {
     const uint64_t remain = maxBack - (fileSize - lowest);
     const uint32_t chunk = remain < 4096 ? static_cast<uint32_t>(remain) : 4096;
@@ -246,6 +251,7 @@ BookStatus ZipEntryReader::open(BookSource& source, const ZipEntry& entry, Arena
   const uint16_t extraLen = le16(local + 28);
   dataOffset_ = static_cast<uint64_t>(entry.localHeaderOffset) + sizeof(local) + nameLen + extraLen;
 
+  if (dataOffset_ > source.size() || entry.compressedSize > source.size() - dataOffset_) return BookStatus::Truncated;
   if (entry.method == kMethodStored) {
     if (entry.compressedSize != entry.uncompressedSize) return BookStatus::Truncated;
     return BookStatus::Ok;
