@@ -218,7 +218,7 @@ int EpubSourceCache::read(StorageFile& file, uint64_t at, void* out, uint32_t le
   }
   return int(hit) + n;
 }
-void EpubSourceCache::warm(StorageFile& file, uint32_t current, uint32_t next) {
+void EpubSourceCache::warm(StorageFile& file, uint32_t current, uint32_t next, bool wholeBook) {
   if (!index_ || (exhausted_ && current == current_) || !file) return;
   if (current != current_) {
     stopProbe();
@@ -251,10 +251,12 @@ void EpubSourceCache::warm(StorageFile& file, uint32_t current, uint32_t next) {
     stats_.outstanding += got;
     return true;
   };
+  if (!wholeBook && probe_ && probe_->entry->zip.header!=current && probe_->entry->zip.header!=next) stopProbe();
   for (auto key : {current, next}) {
     auto e = lookup(key);
     if (e && e->zip.header == key && fill(e)) return;
   }
+  if (!wholeBook) return;
   // Even books with thousands of uncacheable resources yield between slices.
   for (unsigned i = 0; i < 16 && cursor_ < count_; ++i) {
     if (fill(&index_[cursor_])) return;

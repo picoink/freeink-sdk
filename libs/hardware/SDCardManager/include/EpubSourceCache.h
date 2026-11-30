@@ -5,6 +5,21 @@
 #include <epub/ImageProbe.h>
 
 namespace freeink {
+class ReadingCadence {
+ public:
+  void reset(uint32_t now) { since_=now; turns_=0; direction_=0; }
+  void turn(uint32_t now,int direction) {
+    if (direction_ && direction_!=direction) reset(now);
+    direction_=direction;
+    if (turns_<3) ++turns_;
+  }
+  bool wholeBook(uint32_t now) const { return turns_>=3 && uint32_t(now-since_)>=30000; }
+ private:
+  uint32_t since_=0;
+  unsigned turns_=0;
+  int direction_=0;
+};
+
 // One serial content worker owns this index. File offsets, never pointers into
 // a layout arena, identify the original compressed bytes across a reflow.
 class EpubSourceCache {
@@ -21,8 +36,9 @@ class EpubSourceCache {
   int read(StorageFile&, uint64_t offset, void* dst, uint32_t length);
   bool dimensions(uint32_t header, book::ImageInfo&) const;
   void remember(uint32_t header, const book::ImageInfo&);
-  void warm(StorageFile&, uint32_t current, uint32_t next);
+  void warm(StorageFile&, uint32_t current, uint32_t next, bool wholeBook=true);
   void trim();
+  void clear();
   const Stats& stats() const { return stats_; }
 
  private:
@@ -46,7 +62,6 @@ class EpubSourceCache {
   bool exhausted_ = false;
   Stats stats_;
   Entry* lookup(uint64_t offset) const;
-  void clear();
   void drop(Entry&);
   bool admit(Entry&, bool foreground);
   bool header(StorageFile&, Entry&);
