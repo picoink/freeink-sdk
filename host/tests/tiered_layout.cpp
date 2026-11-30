@@ -75,6 +75,21 @@ int main(int argc, char** argv) {
     TieredLayoutCache cache;cache.setDir(dir.c_str());
     assert(cache.readAt(name,0,copy.data(),copy.size())==int(copy.size()) && data==copy);
   }
+  if (compact && !tf) {
+    // A chapter larger than the entire pool must complete on regular FAT.
+    // Read across the migration boundary before publishing the new file.
+    TieredLayoutCache big;
+    const char key[] = "s0099-01234567.fibp";
+    big.setDir(dir.c_str());
+    assert(big.beginWrite(key));
+    for (unsigned i=0; i<5; ++i) assert(big.write(data.data(), data.size()));
+    assert(big.readBackAt(3*data.size(), copy.data(), data.size()) == int(data.size()) && copy == data);
+    assert(big.endWrite());
+    auto file = disk.open((dir + "/" + key).c_str());
+    assert(file.size() == 5 * data.size());
+    for (unsigned i=0; i<5; ++i)
+      assert(file.read(copy.data(), data.size()) == int(data.size()) && copy == data);
+  }
   // Recover the previous committed generation if power fails between renames.
   const auto real = diskfs::path(root)/(tf ? "tf" : "flash")/".picoink/data/reader/cache/documents/book/version"/name;
   diskfs::rename(real,real.string()+".old");
