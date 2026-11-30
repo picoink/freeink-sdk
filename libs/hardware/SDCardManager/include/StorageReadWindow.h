@@ -13,6 +13,7 @@ class StorageReadWindow {
   bool open(const char* path) {close();file_=VolumeStorage::instance().open(path);return bool(file_);}
   void close() {file_.close();valid_=0;buffer_.reset();}
   explicit operator bool() const {return bool(file_);}
+  StorageFile& file() {return file_;}
   uint64_t size() const {return file_.fileSize();}
   int readAt(uint64_t offset,void* out,size_t count) {
     if(!file_ || !out)return -1;
