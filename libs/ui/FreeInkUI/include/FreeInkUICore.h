@@ -1542,6 +1542,9 @@ public:
     return interactions_.stateFor(action, value, base);
   }
 
+  // A modal draws over the page but owns the remaining hit and focus targets.
+  void beginModal() { interactions_.clear(); }
+
   ActionEvent finish() { return interactions_.route(input_); }
 
 private:

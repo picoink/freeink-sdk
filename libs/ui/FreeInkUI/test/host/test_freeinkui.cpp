@@ -5460,6 +5460,32 @@ void testFreeInkAppDispatchesScreenActions() {
   CHECK(app.refreshHint() == RefreshHint::Fast);
 }
 
+void testKeyboardFocusAcrossPages() {
+  FakeDrawTarget draw;
+  DeviceContext device{200,120};
+  using App = FreeInkApp<8,4,true>;
+  App app(draw,device);
+  struct Page { App* app; int16_t first; bool focusFirst; } page{&app,0,false};
+  app.setScreen([](App::ScreenType& s,void* data) {
+    auto& p = *static_cast<Page*>(data);
+    for (int16_t i = 0; i < 2; ++i)
+      s.frame().hit({0,int16_t(i*40),120,40},ActionBack,int16_t(p.first+i));
+    if (p.focusFirst) p.app->focusBuiltControl(ActionBack,p.first);
+  }, &page);
+  app.renderDeferred(); app.finishPresentation(true);
+  InputSnapshot next; next.focusNext = true;
+  app.route(next); CHECK(app.invalidated());
+  app.renderDeferred(); app.finishPresentation(true);
+  CHECK_EQ(draw.countKind(FakeDrawTarget::Op::Stroke),1u);
+  CHECK_EQ(app.focusedControl()->value,0);
+  app.route(next); app.renderDeferred(); app.finishPresentation(true);
+  CHECK_EQ(app.focusedControl()->value,1);
+  page.first = 2; page.focusFirst = true;
+  app.invalidate(); app.renderDeferred(); app.finishPresentation(true);
+  InputSnapshot confirm; confirm.confirm = true;
+  CHECK_EQ(app.route(confirm).value,2);
+}
+
 void testDeferredPresentation() {
   FakeDrawTarget draw;
   DeviceContext device{200, 120};
@@ -6451,6 +6477,7 @@ int main() {
   testScreenAnchoredLayout();
   testFreeInkAppDispatchesScreenActions();
   testDeferredPresentation();
+  testKeyboardFocusAcrossPages();
   testPersistentNavigation();
   testGray2DisplayBitmap();
   testFreeInkAppHandlerOverflowFlag();

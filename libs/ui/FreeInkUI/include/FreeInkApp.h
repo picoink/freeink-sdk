@@ -800,7 +800,7 @@ private:
   Rect content_{};
 };
 
-template <size_t MaxInteractions = 32, size_t MaxHandlers = 16>
+template <size_t MaxInteractions = 32, size_t MaxHandlers = 16, bool KeyboardFocus = false>
 class FreeInkApp {
 public:
   using ScreenType = Screen<MaxInteractions>;
@@ -858,6 +858,24 @@ public:
     if (ownedTheme_) return *ownedTheme_;
     return FALLBACK_THEME_TOKENS;  // owned-copy allocation failed
   }
+
+  const Interaction* focusedControl() const {
+    const auto index = interactions_.focusedIndex();
+    if (index < 0 || size_t(index) >= interactions_.publishedCount()) return nullptr;
+    return &interactions_.publishedData()[index];
+  }
+
+  // Called while building a paged list, after its visible controls are registered.
+  void focusBuiltControl(ActionId action, int16_t value) {
+    for (size_t i = 0; i < interactions_.count(); ++i) {
+      const auto& item = interactions_.data()[i];
+      if (item.action == action && item.value == value && acceptsInput(item.inputMask, InputFocus)) {
+        interactions_.setFocusedIndex(i);
+        return;
+      }
+    }
+  }
+  void clearFocus() { interactions_.setFocusedIndex(-1); }
 
   void setAssets(AssetResolver *assets) { assets_ = assets; }
   AssetResolver *assets() const { return assets_; }
@@ -998,6 +1016,14 @@ public:
     ScreenType screen(frame, theme());
     if (screen_)
       screen_(screen, screenUser_);
+    if constexpr (KeyboardFocus) {
+      const auto index = interactions_.focusedIndex();
+      if (index >= 0 && size_t(index) < interactions_.count()) {
+        const auto& item = interactions_.data()[index];
+        if (acceptsInput(item.inputMask, InputFocus) && !hasState(item.state, StateDisabled))
+          target_.stroke(item.rect, Paint::solid(Color::Black), 2);
+      }
+    }
     lastEvent_ = frame.finish();
     if (deferredPresentation_) presentationPending_ = true;
     else publishInteractions();
@@ -1029,6 +1055,10 @@ public:
     if (!inputReady()) { ++cancelledInputs_; return {}; }
     // Reads the last-published table (see render()'s beginPublishCycle()/
     // publish()), never one a concurrent render is mid-rebuilding.
+    if constexpr (KeyboardFocus) {
+      if (input.touchReleased) clearFocus();
+      if (input.focusNext || input.focusPrev) invalidate(RefreshHint::Fast);
+    }
     lastEvent_ = interactions_.routePublished(input);
     if (lastEvent_) {
       flashSuppressed_ = false;
@@ -1082,7 +1112,8 @@ private:
     for (size_t i = 0; i < interactions_.publishedCount(); ++i) {
       const auto& h = interactions_.publishedData()[i];
       freeink::host::hitPublished(h.rect.x, h.rect.y, h.rect.width, h.rect.height,
-                                h.action, h.value, h.state);
+                                h.action, h.value, KeyboardFocus && int(i) == interactions_.focusedIndex()
+                                    ? State(h.state | StateFocused) : h.state);
     }
 #endif
   }
