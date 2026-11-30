@@ -1,4 +1,7 @@
 #include "InputManager.h"
+#if FREEINK_DEVICE_PICOINK_PRO && FREEINK_TOUCH_FT5X06
+#include <PicoInkProTouch.h>
+#endif
 #if FREEINK_TAB5_KEYBOARD
 #include "Tab5KeyboardDevice.h"
 #endif
@@ -292,6 +295,13 @@ bool piccoWaitInt(int8_t irq, unsigned long timeoutMs);
 #endif
 
 bool InputManager::prepareForDeepSleep() {
+#if FREEINK_DEVICE_PICOINK_PRO && FREEINK_TOUCH_FT5X06
+  if (BoardConfig::ACTIVE.board == BoardConfig::Board::PicoInkPro) {
+    touchDataEnabled = false;
+    freeink::picoink_pro::touchStop();
+    return true;
+  }
+#endif
 #if FREEINK_TOUCH_CST836U
   if (BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Cst836u)
     return !BoardConfig::ACTIVE.touch.reports || BoardConfig::ACTIVE.touch.reports->sleep();
@@ -1818,6 +1828,10 @@ bool InputManager::ft5x06WriteReg(const uint8_t reg, const uint8_t value) {
 }
 
 bool InputManager::ft5x06ReadReg(const uint8_t reg, uint8_t* buf, const uint8_t len) {
+#if FREEINK_DEVICE_PICOINK_PRO && FREEINK_TOUCH_FT5X06
+  if (BoardConfig::ACTIVE.board == BoardConfig::Board::PicoInkPro)
+    return freeink::picoink_pro::touchRead(reg, buf, len);
+#endif
   const freeink::I2cBusLock busLock;
   const uint8_t addr = BoardConfig::ACTIVE.touch.i2cAddress;
   Wire.beginTransmission(addr);
@@ -1835,6 +1849,12 @@ bool InputManager::ft5x06ReadReg(const uint8_t reg, uint8_t* buf, const uint8_t 
 
 #if FREEINK_TOUCH_FT5X06
 void InputManager::beginFt5x06() {
+#if FREEINK_DEVICE_PICOINK_PRO
+  if (BoardConfig::ACTIVE.board == BoardConfig::Board::PicoInkPro) {
+    touchDataEnabled = freeink::picoink_pro::touchBegin();
+    return;
+  }
+#endif
   const auto& t = BoardConfig::ACTIVE.touch;
   if (t.sda < 0 || t.scl < 0 || t.i2cAddress == 0) return;
 
@@ -2022,15 +2042,20 @@ void InputManager::pollFt5x06(const unsigned long now) {
   // level must not be treated as a release (that splits one swipe into a
   // phantom tap plus a swipe). Idle fast-path gate only; while a contact is
   // live, the TD_STATUS zero-contact frame below is the release authority.
-  const bool irqDown = t.irq < 0 || digitalRead(t.irq) == LOW;
-  if (!irqDown && !touchPressed) {
+  bool gateOnIrq = t.irq >= 0;
+#if FREEINK_DEVICE_PICOINK_PRO
+  // The FT5446U pulses INT between worker polls. Sample its latched point frame.
+  if (BoardConfig::ACTIVE.board == BoardConfig::Board::PicoInkPro) gateOnIrq = false;
+#endif
+  if (gateOnIrq && !touchPressed && digitalRead(t.irq) != LOW) {
     return;
   }
 
   // Register 0x02 is TD_STATUS followed by the first point's XH/XL/YH/YL.
   // One contact is enough for the app's tap/swipe/drag gesture model.
   uint8_t data[5] = {};
-  if (!ft5x06ReadReg(0x02, data, sizeof(data))) {
+  // An untouched FT5446U returns 0xFF here after reset. Values above ten are outside its report format.
+  if (!ft5x06ReadReg(0x02, data, sizeof(data)) || (data[0] & 0x0F) > 10) {
     // Transient read failures happen on the shared PY32 bus; survive them.
     // But a controller that has stopped answering (rail glitch) must not
     // leave the contact latched — release once samples go stale.
