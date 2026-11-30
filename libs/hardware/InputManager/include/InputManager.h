@@ -353,7 +353,7 @@ class InputManager {
   std::atomic<uint32_t> eventOverflow_{0};
   uint32_t eventSequence_ = 0, homeLongPressMs_ = 700;
   bool launcherRequested_ = false;
-  void publishEvent(freeink::OrderedInput event);
+  bool publishEvent(freeink::OrderedInput event);
   QueueHandle_t _asyncQueue = nullptr;
   QueueHandle_t _asyncKeyQueue = nullptr;
   std::atomic<bool> _asyncKeyOverflow{false};

@@ -19,6 +19,7 @@ bool InputManager::endAsync() {
   HostScope host;
   std::lock_guard<std::mutex> lock(mutex_);
   running_ = homeArmed_ = false;
+  tab5_ = {};
   events_.clear(); eventOverflow_ = 0;
   keys_.clear();
   edges_.clear(); edgeOverflow_ = false;
@@ -226,6 +227,13 @@ bool InputManager::popSwipe(float& x, float& y, float& x1, float& y1) {
   return true;
 }
 
+void InputManager::hostTab5Edge(uint8_t edge) {
+  HostScope host;
+  std::lock_guard<std::mutex> lock(mutex_);
+  freeink::OrderedInput event{};
+  if (running_ && tab5_.decode(edge, millis(), event)) publishEventLocked(event);
+}
+
 void InputManager::publishEventLocked(freeink::OrderedInput event) {
   if (!ordered_) return;
   event.timestamp = millis(); event.sequence = ++eventSequence_;
@@ -237,6 +245,7 @@ bool InputManager::popEvent(freeink::OrderedInput& event) {
   std::lock_guard<std::mutex> lock(mutex_);
   pollHomeLocked();
   if (eventOverflow_) {
+    tab5_ = {};
     event = {}; event.kind = freeink::OrderedInput::Reset;
     event.timestamp = millis(); event.dropped = eventOverflow_ + events_.size();
     events_.clear(); eventOverflow_ = 0; return true;

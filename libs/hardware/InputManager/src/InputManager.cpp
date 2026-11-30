@@ -1,4 +1,7 @@
 #include "InputManager.h"
+#if FREEINK_TAB5_KEYBOARD
+#include "Tab5KeyboardDevice.h"
+#endif
 
 #include <algorithm>
 
@@ -398,10 +401,12 @@ bool InputManager::endAsync(uint32_t timeoutMs) {
   return true;
 }
 
-void InputManager::publishEvent(freeink::OrderedInput event) {
-  if (!_asyncEventQueue) return;
+bool InputManager::publishEvent(freeink::OrderedInput event) {
+  if (!_asyncEventQueue) return false;
   event.timestamp = millis(); event.sequence = ++eventSequence_;
-  if (xQueueSend(_asyncEventQueue, &event, 0) != pdTRUE) eventOverflow_.fetch_add(1);
+  if (xQueueSend(_asyncEventQueue, &event, 0) == pdTRUE) return true;
+  eventOverflow_.fetch_add(1);
+  return false;
 }
 bool InputManager::popEvent(freeink::OrderedInput& event) {
   if (!_asyncEventQueue) return false;
@@ -425,10 +430,25 @@ void InputManager::asyncTaskTrampoline(void* self) {
 }
 
 void InputManager::asyncPoll() {
+#if FREEINK_TAB5_KEYBOARD
+  freeink::Tab5KeyboardDevice keyboard;
+#endif
   static const uint8_t kButtons[] = {BTN_BACK, BTN_CONFIRM, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_POWER};
   for (;;) {
-    uint8_t stopping = 2;
-    if (_asyncState.compare_exchange_strong(stopping, 0)) return;  // No object access after acknowledgement.
+    if (_asyncState.load() == 2) {
+#if FREEINK_TAB5_KEYBOARD
+      keyboard.stop();
+#endif
+      uint8_t stopping = 2;
+      if (_asyncState.compare_exchange_strong(stopping, 0)) return;
+    }
+#if FREEINK_TAB5_KEYBOARD
+    if (_asyncEventQueue) {
+      keyboard.keyboard.poll(keyboard, millis(), [this](freeink::OrderedInput event) {
+        return publishEvent(event);
+      });
+    }
+#endif
     update();
     if (wasLauncherRequested()) publishEvent({freeink::OrderedInput::Launcher});
     if (wasHomeKeyTapped() || wasHomeKeyLongPressed()) {

@@ -13,3 +13,5 @@ c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter \
   -Imetalio_stubs -I../../include -I../../../BoardConfig/include \
   test_onepage_buttons.cpp ../../src/InputManager.cpp -o "$BUILD_DIR/test_onepage_buttons"
 "$BUILD_DIR/test_onepage_buttons"
+c++ -std=c++17 -Wall -Wextra -Werror -I../../include test_tab5_keyboard.cpp -o "$BUILD_DIR/test_tab5_keyboard"
+"$BUILD_DIR/test_tab5_keyboard"
