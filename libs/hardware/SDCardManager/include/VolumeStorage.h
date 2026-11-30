@@ -7,7 +7,8 @@
 
 namespace freeink {
 enum class StorageVolume : uint8_t { Tf, Internal };
-struct StorageIoStats {uint64_t opens=0,reads=0,bytesRead=0,entries=0,cacheHits=0;};
+enum class WriteUse : uint8_t { Ordinary, Layout, Pool, Cover, Resume, Import, Database, Count };
+struct StorageIoStats {uint64_t written[unsigned(WriteUse::Count)]{};uint64_t opens=0,reads=0,bytesRead=0,entries=0,cacheHits=0;};
 StorageIoStats storageIoStats(StorageVolume);
 void storageCacheHit(StorageVolume);
 struct StoragePath {
@@ -49,6 +50,7 @@ class StorageFile {
   StorageFile openNextFile();
   bool iterationFailed() const { return errorCode()!=0; }
   int errorCode() const;
+  int writeError() const { return writeError_; }
   StorageVolume volume() const { return volume_; }
  private:
   friend class VolumeStorage;
@@ -59,6 +61,10 @@ class StorageFile {
   StorageVolume volume_ = StorageVolume::Tf;
   bool counted_ = false;
   oflag_t flags_ = O_RDONLY;
+  WriteUse use_ = WriteUse::Ordinary;
+  uint64_t allocated_ = 0;
+  uint32_t cluster_ = 0;
+  int writeError_ = 0;
   int descriptor_ = -1;
   void* directory_ = nullptr;
   int iterationError_ = 0;
@@ -71,8 +77,10 @@ class VolumeStorage {
   bool mount(StorageVolume);
   void pollRemovable();
   static bool supported(StorageVolume);
-  // The content volume is selected by installed hardware, even while media is offline.
+  // Keep the selected content volume stable if removable media goes offline.
   static StorageVolume contentVolume();
+  // A resumed session must use its original volume even when the card mounts late.
+  static void restoreContentVolume(StorageVolume);
   static const char* root(StorageVolume);
   bool ready(StorageVolume) const;
   bool ready() const { return ready(StorageVolume::Tf) || ready(StorageVolume::Internal); }
@@ -81,11 +89,14 @@ class VolumeStorage {
   static bool parallelReadSafe();
   StorageVolume defaultVolume() const;
   StoragePath resolve(const char*) const;
-  StorageFile open(const char*, oflag_t = O_RDONLY);
+  StorageFile open(const char*, oflag_t = O_RDONLY, WriteUse = WriteUse::Ordinary);
+  using ReclaimOne = bool (*)(StorageVolume);
+  void setCacheReclaimer(ReclaimOne);
+  bool space(StorageVolume, uint64_t& available, uint32_t& cluster) const;
   bool exists(const char*);
   bool remove(const char*);
   bool rename(const char*, const char*);
-  bool ensureDirectoryExists(const char*);
+  bool ensureDirectoryExists(const char*, WriteUse = WriteUse::Ordinary);
   uint32_t openFiles(StorageVolume) const;
   // Reserve a volume for USB only when every StorageFile has closed. A failed
   // reservation does not unmount or invalidate any live file.

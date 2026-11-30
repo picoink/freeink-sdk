@@ -3,6 +3,8 @@
 #include <BoardConfig.h>
 #include <cstring>
 #include <utility>
+#include <algorithm>
+#include <cerrno>
 #include <ResourceCoordinator.h>
 #ifndef FREEINK_HOST
 #include <sys/stat.h>
@@ -17,12 +19,33 @@
 #define INTERNAL_FS LittleFS
 #elif FREEINK_INTERNAL_FAT
 #include <FFat.h>
+#include <esp_vfs_fat.h>
+#include <ff.h>
 #define INTERNAL_FS FFat
 #endif
 
+#ifdef FREEINK_HOST
+namespace freeink::host { bool allocationSpace(bool, uint64_t&, uint32_t&); }
+#endif
 namespace freeink {
 namespace {
 using Lock = std::lock_guard<std::recursive_mutex>; StorageIoStats io[2];
+#if FREEINK_DEVICE_READ_PICO
+StorageVolume sessionVolume = StorageVolume::Tf;
+#endif
+VolumeStorage::ReclaimOne reclaimOne = nullptr;
+constexpr uint64_t progressFloor = 256 * 1024;
+bool protectedWrite(WriteUse use) { return use != WriteUse::Ordinary && use != WriteUse::Database; }
+uint64_t roundClusters(uint64_t size, uint32_t unit) { return ((size + unit - 1) / unit) * unit; }
+bool room(StorageVolume volume, uint64_t growth, uint32_t& unit, unsigned extraClusters = 0) {
+  uint64_t available;
+  do {
+    if (!VolumeStorage::instance().space(volume, available, unit)) { errno = EIO; return false; }
+    if (available >= progressFloor + roundClusters(growth, unit) + uint64_t(extraClusters)*unit) return true;
+  } while (reclaimOne && reclaimOne(volume));
+  errno = ENOSPC;
+  return false;
+}
 bool readAllowed(StorageVolume v){return !resources::Coordinator::readOnlyTask() || v==StorageVolume::Tf;}
 bool writeAllowed(){return !resources::Coordinator::readOnlyTask();}
 }
@@ -45,7 +68,12 @@ void VolumeStorage::pollRemovable() {
 #endif
 }
 bool VolumeStorage::begin() {
-  mount(StorageVolume::Internal); mount(StorageVolume::Tf); return ready();
+  mount(StorageVolume::Internal);
+  mount(StorageVolume::Tf);
+#if FREEINK_DEVICE_READ_PICO
+  sessionVolume = defaultVolume();
+#endif
+  return ready();
 }
 bool VolumeStorage::mount(StorageVolume volume) {
   Lock lock(storageMutex());
@@ -69,7 +97,18 @@ bool VolumeStorage::supported(StorageVolume volume) {
 #endif
 }
 StorageVolume VolumeStorage::contentVolume() {
+#if FREEINK_DEVICE_READ_PICO
+  return sessionVolume;
+#else
   return supported(StorageVolume::Tf) ? StorageVolume::Tf : StorageVolume::Internal;
+#endif
+}
+void VolumeStorage::restoreContentVolume(StorageVolume volume) {
+#if FREEINK_DEVICE_READ_PICO
+  sessionVolume = volume;
+#else
+  (void)volume;
+#endif
 }
 const char* VolumeStorage::root(StorageVolume volume) {
   return volume==StorageVolume::Tf ? "/tf" : "/internal";
@@ -100,10 +139,45 @@ StoragePath VolumeStorage::resolve(const char* name) const {
   }
   result.valid = true; return result;
 }
-StorageFile VolumeStorage::open(const char* name, oflag_t flags) {
+void VolumeStorage::setCacheReclaimer(ReclaimOne callback) {
+  Lock lock(storageMutex());
+  reclaimOne = callback;
+}
+bool VolumeStorage::space(StorageVolume volume, uint64_t& available, uint32_t& unit) const {
+  Lock lock(storageMutex());
+  if (!ready(volume)) return false;
+#ifdef FREEINK_HOST
+  return host::allocationSpace(volume == StorageVolume::Internal, available, unit);
+#else
+  if (volume == StorageVolume::Tf) return SdMan.allocationSpace(available, unit);
+#if FREEINK_INTERNAL_FAT
+  // Internal FAT is mounted first. TF uses SdFat, independent of IDF FatFs.
+  // Confirm its geometry against the named VFS mount before admitting growth.
+  FATFS* fs = nullptr;
+  DWORD count = 0;
+  uint64_t total = 0;
+  if (esp_vfs_fat_info("/internal", &total, &available) != ESP_OK ||
+      f_getfree("0:", &count, &fs) != FR_OK || !fs) return false;
+#if FF_MAX_SS == FF_MIN_SS
+  unit = uint32_t(fs->csize) * FF_MIN_SS;
+#else
+  unit = uint32_t(fs->csize) * fs->ssize;
+#endif
+  return unit && total == uint64_t(fs->n_fatent - 2) * unit && available == uint64_t(count) * unit;
+#else
+  return false;
+#endif
+#endif
+}
+StorageFile VolumeStorage::open(const char* name, oflag_t flags, WriteUse use) {
   Lock lock(storageMutex()); StorageFile file;
   auto p = resolve(name); if (!p.valid || !ready(p.volume)) return file;
   if(!readAllowed(p.volume) || (!writeAllowed() && (flags&(O_ACCMODE|O_CREAT|O_TRUNC|O_APPEND))))return file;
+  file.use_ = use;
+  if (protectedWrite(use)) {
+    const bool creates = (flags & O_CREAT) && !exists(name);
+    if (creates && !room(p.volume, 0, file.cluster_, 1)) { file.writeError_ = errno; return file; }
+  }
   if (p.volume == StorageVolume::Tf) file.sd_ = SdMan.open(p.path.c_str(), flags);
 #ifdef INTERNAL_FS
   else {
@@ -122,7 +196,9 @@ StorageFile VolumeStorage::open(const char* name, oflag_t flags) {
     file.path_ = p.path;
   }
 #endif
-  file.adopt(p.volume,flags); return file;
+  file.adopt(p.volume,flags);
+  if (file && protectedWrite(use)) file.allocated_ = file.size();
+  return file;
 }
 bool VolumeStorage::exists(const char* name) {
   Lock lock(storageMutex()); auto p = resolve(name); if (!p.valid || !ready(p.volume)) return false;
@@ -159,20 +235,26 @@ bool VolumeStorage::rename(const char* from, const char* to) {
   return false;
 #endif
 }
-bool VolumeStorage::ensureDirectoryExists(const char* name) {
+bool VolumeStorage::ensureDirectoryExists(const char* name, WriteUse use) {
   if(!writeAllowed())return false;
   Lock lock(storageMutex()); auto p = resolve(name); if (!p.valid || !ready(p.volume)) return false;
-  if (p.volume == StorageVolume::Tf) return SdMan.ensureDirectoryExists(p.path.c_str());
-#ifdef INTERNAL_FS
+  if (!protectedWrite(use) && p.volume == StorageVolume::Tf) return SdMan.ensureDirectoryExists(p.path.c_str());
   for (size_t end = 1; end <= p.path.size(); ++end) {
     if (end != p.path.size() && p.path[end] != '/') continue;
     auto part = p.path.substr(0, end);
-    if (!exists(("/internal" + part).c_str()) && !INTERNAL_FS.mkdir(part.c_str())) return false;
+    if (exists((root(p.volume) + part).c_str())) continue;
+    uint32_t unit;
+    if (protectedWrite(use) && !room(p.volume, 0, unit, 2)) return false;
+    if (p.volume == StorageVolume::Tf) {
+      if (!SdMan.ensureDirectoryExists(part.c_str())) return false;
+    }
+#ifdef INTERNAL_FS
+    else if (!INTERNAL_FS.mkdir(part.c_str())) return false;
+#else
+    else return false;
+#endif
   }
   return true;
-#else
-  return false;
-#endif
 }
 uint32_t VolumeStorage::openFiles(StorageVolume volume) const { Lock lock(storageMutex()); return users_[unsigned(volume)]; }
 bool VolumeStorage::reserved(StorageVolume volume) const { Lock lock(storageMutex()); return reserved_[unsigned(volume)]; }
@@ -200,6 +282,7 @@ StorageFile::StorageFile(StorageFile&& other) { *this = std::move(other); }
 StorageFile& StorageFile::operator=(StorageFile&& other) {
   if (&other == this) return *this;
   Lock lock(storageMutex()); close();
+  use_ = other.use_; allocated_ = other.allocated_; cluster_ = other.cluster_; writeError_ = other.writeError_;
   sd_ = std::move(other.sd_); flash_ = std::move(other.flash_);
   descriptor_ = other.descriptor_; other.descriptor_ = -1; path_ = std::move(other.path_);
   directory_=other.directory_;other.directory_=nullptr;iterationError_=other.iterationError_;
@@ -234,10 +317,30 @@ int StorageFile::read() { uint8_t b; return read(&b,1) == 1 ? b : -1; }
 size_t StorageFile::write(const void* data, size_t length) {
   if(!writeAllowed())return 0;
   Lock lock(storageMutex()); if (!valid() || !data || (flags_ & O_ACCMODE) == O_RDONLY) return 0;
-  #ifndef FREEINK_HOST
-  if (descriptor_ >= 0) { if (flags_ & O_APPEND) lseek(descriptor_,0,SEEK_END); auto n=::write(descriptor_,data,length); return n>0 ? n : 0; }
-  #endif
-  return volume_ == StorageVolume::Tf ? sd_.write(data,length) : flash_.write(static_cast<const uint8_t*>(data),length);
+  uint64_t position = 0;
+  if (protectedWrite(use_)) {
+    position = (flags_ & O_APPEND) ? size() : curPosition();
+    if (!cluster_) {
+      uint64_t available;
+      if (!VolumeStorage::instance().space(volume_, available, cluster_)) { writeError_ = EIO; return 0; }
+    }
+    uint64_t end = position + length, occupied = roundClusters(allocated_, cluster_);
+    if (end > occupied && !room(volume_, end - occupied, cluster_)) { writeError_ = errno; return 0; }
+  }
+  size_t written;
+  errno = 0;
+#ifndef FREEINK_HOST
+  if (descriptor_ >= 0) {
+    if (flags_ & O_APPEND) lseek(descriptor_,0,SEEK_END);
+    auto n = ::write(descriptor_,data,length);
+    written = n > 0 ? size_t(n) : 0;
+  } else
+#endif
+  written = volume_ == StorageVolume::Tf ? sd_.write(data,length) : flash_.write(static_cast<const uint8_t*>(data),length);
+  if (protectedWrite(use_)) allocated_ = std::max(allocated_, position + written);
+  io[unsigned(volume_)].written[unsigned(use_)] += written;
+  if (written != length) writeError_ = errno == ENOSPC ? ENOSPC : EIO;
+  return written;
 }
 bool StorageFile::seekSet(uint64_t position) {
   Lock lock(storageMutex()); if (!valid()) return false;
@@ -285,12 +388,25 @@ bool StorageFile::sync() {
 bool StorageFile::truncate(uint64_t size) {
   if(!writeAllowed())return false;
   Lock lock(storageMutex()); if (!valid() || (flags_ & O_ACCMODE) == O_RDONLY) return false;
-  if (volume_ == StorageVolume::Tf) return sd_.truncate(size);
+  if (protectedWrite(use_) && size > allocated_) {
+    uint32_t unit = cluster_;
+    if (!unit) {
+      uint64_t available;
+      if (!VolumeStorage::instance().space(volume_, available, unit)) { writeError_ = EIO; return false; }
+    }
+    const auto occupied = roundClusters(allocated_, unit);
+    if (size > occupied && !room(volume_, size - occupied, unit)) { writeError_ = errno; return false; }
+    cluster_ = unit;
+  }
+  bool ok;
+  if (volume_ == StorageVolume::Tf) ok = sd_.truncate(size);
 #ifdef FREEINK_HOST
-  return flash_.truncate(size);
+  else ok = flash_.truncate(size);
 #else
-  return descriptor_ >= 0 && size <= INT32_MAX && !ftruncate(descriptor_,size);
+  else ok = descriptor_ >= 0 && size <= INT32_MAX && !ftruncate(descriptor_,size);
 #endif
+  if (ok) allocated_ = size;
+  return ok;
 }
 uint64_t StorageFile::modificationTime() const {
   Lock lock(storageMutex()); if (!valid()) return 0;

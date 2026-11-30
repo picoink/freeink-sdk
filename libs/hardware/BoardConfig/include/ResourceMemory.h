@@ -12,7 +12,7 @@
 #include <utility>
 
 namespace freeink::resources {
-enum class Category : uint8_t { System, Application, Document, Font, Database, Frame, Transient, Count };
+enum class Category : uint8_t { System, Application, Document, Font, Database, Frame, Transient, LayoutCache, Count };
 enum class Lifetime : uint8_t { System, Application, Session, Operation, Cache };
 // Rebuildable file/cover data yields the last slice of cache space to interactive work.
 enum class CacheUse : uint8_t { General, Cover, File, FontIndex, Glyph, History, Adjacent, Count };
@@ -51,8 +51,8 @@ constexpr size_t cacheReserve(size_t capacity) {
 }
 constexpr uint32_t pressureFor(Category category) {return uint32_t(1)<<size_t(category);}
 constexpr uint32_t globalPressure = (uint32_t(1)<<size_t(Category::Count))-1;
-constexpr std::array<size_t, 7> limits{7*MiB/2,3*MiB/2,2*MiB,3*MiB,3*MiB/2,2*MiB,MiB/2};
-constexpr const char* names[]{"system","application","document","font","database","frame","transient"};
+constexpr std::array<size_t, 8> limits{7*MiB/2,3*MiB/2,2*MiB,3*MiB,3*MiB/2,2*MiB,MiB/2,2*MiB};
+constexpr const char* names[]{"system","application","document","font","database","frame","transient","layout_cache"};
 struct Usage { size_t current=0, peak=0, allocations=0, failures=0, cached=0; };
 struct OwnerUsage {Owner token=0;size_t current=0,peak=0;bool active=false;};
 struct CacheUsage {size_t current=0,peak=0,limitDenied=0,reserveDenied=0,fragmented=0;};
@@ -60,7 +60,7 @@ struct Snapshot {
   std::array<CacheUsage,size_t(CacheUse::Count)> caches{};
   std::array<Usage,5> lifetimes{};
   std::array<OwnerUsage,32> owners{};
-  std::array<Usage,7> categories{};
+  std::array<Usage,8> categories{};
   std::array<size_t,size_t(Failure::Count)> failures{};
   size_t current=0,peak=0,capacity=0,free=0,unclassified=0;
 };
@@ -243,6 +243,8 @@ class Memory {
     const size_t trackedFree=capacity-std::min(capacity,stats_.current);
     const size_t freeRoom=std::min(free,trackedFree);
     size_t quota=limits[size_t(category)]-usage.current;
+    if(category==Category::LayoutCache && compactExternalMemory(capacity))
+      quota=MiB/2-std::min(MiB/2,usage.current);
     if(category==Category::Transient)quota=std::min(quota,MiB/4-std::min(MiB/4,usage.cached));
     const size_t available=freeRoom>reserve?freeRoom-reserve:0;
     const size_t largest=heap_caps_get_largest_free_block(caps);
