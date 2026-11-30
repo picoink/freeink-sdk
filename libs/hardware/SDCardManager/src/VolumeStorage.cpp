@@ -64,7 +64,9 @@ void VolumeStorage::pollRemovable() {
 #if FREEINK_DEVICE_READ_PICO && !defined(FREEINK_HOST)
   Lock lock(storageMutex());
   const auto tf = unsigned(StorageVolume::Tf);
+  const bool wasReady=SdMan.ready();
   SdMan.pollMedia(!reserved_[tf] && !users_[tf]);
+  if (wasReady!=SdMan.ready()) ++mediaGeneration_;
 #endif
 }
 bool VolumeStorage::begin() {
@@ -79,6 +81,7 @@ bool VolumeStorage::mount(StorageVolume volume) {
   Lock lock(storageMutex());
   if(!supported(volume) || !writeAllowed())return false;
   if (reserved_[unsigned(volume)] || users_[unsigned(volume)]) return false;
+  ++mediaGeneration_;
   if (volume == StorageVolume::Tf) return SdMan.begin();
 #ifdef INTERNAL_FS
   // Never format when mounting fails. Images are prepared explicitly off-device.
@@ -262,6 +265,7 @@ bool VolumeStorage::reserve(StorageVolume volume) {
   Lock lock(storageMutex());
   if(!writeAllowed())return false;
   if (!ready(volume) || users_[unsigned(volume)]) return false;
+  ++mediaGeneration_;
   reserved_[unsigned(volume)] = true;
 #ifdef INTERNAL_FS
   if (volume == StorageVolume::Internal) { INTERNAL_FS.end(); internalReady_ = false; }

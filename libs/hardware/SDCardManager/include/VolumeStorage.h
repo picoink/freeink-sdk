@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <FS.h>
 #include <SdFat.h>
 #include <cstdint>
@@ -76,6 +77,7 @@ class VolumeStorage {
   bool begin();
   bool mount(StorageVolume);
   void pollRemovable();
+  uint32_t mediaGeneration() const { return mediaGeneration_.load(std::memory_order_relaxed); }
   static bool supported(StorageVolume);
   // Keep the selected content volume stable if removable media goes offline.
   static StorageVolume contentVolume();
@@ -107,5 +109,6 @@ class VolumeStorage {
   friend class StorageFile;
   bool internalReady_ = false, reserved_[2]{};
   uint32_t users_[2]{};
+  std::atomic<uint32_t> mediaGeneration_{0};
 };
 }
