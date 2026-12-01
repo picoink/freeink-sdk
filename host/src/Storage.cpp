@@ -189,6 +189,7 @@ int FsFile::read(void* data, size_t n) {
 size_t FsFile::write(const void* data, size_t n) {
   HostScope scope;
   if (!*this || impl_->fd < 0 || impl_->volume->failed("_write")) return 0;
+  if (impl_->volume->failed("_short_write") && n) --n;
   const auto put = ::write(impl_->fd, data, n);
   impl_->volume->cost(put > 0 ? put : 0);
   return put > 0 ? size_t(put) : 0;
@@ -248,6 +249,27 @@ uint8_t FsFile::getError() const {return !*this || impl_->directoryError;}
 SDCardManager& SDCardManager::getInstance() {
   static SDCardManager card;
   return card;
+}
+namespace freeink::host {
+bool allocationSpace(bool internal, uint64_t& available, uint32_t& cluster) {
+  HostScope scope;
+  const auto& volume = internal ? flash : tf;
+  std::error_code ec;
+  if (!volume.ready()) return false;
+  cluster = 4096;
+  available = disk::space(volume.root, ec).available;
+  // A bounded FAT model for full-disk and concurrent-writer tests.
+  if (const char* limit = std::getenv(internal ? "FREEINK_HOST_FLASH_CAPACITY" : "FREEINK_HOST_SD_CAPACITY")) {
+    uint64_t used = 0;
+    for (disk::recursive_directory_iterator it(volume.root, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it->is_directory()) used += cluster;
+      else if (it->is_regular_file()) used += (it->file_size() + cluster - 1) / cluster * cluster;
+    }
+    uint64_t capacity = strtoull(limit, nullptr, 10);
+    available = capacity - std::min(capacity, used);
+  }
+  return !ec;
+}
 }
 bool SDCardManager::begin() {
   HostScope scope;
