@@ -12,6 +12,9 @@
 
 #include <EpdiyConfig.h>
 #include <DisplayCalibration.h>
+#if FREEINK_E0470_PICKER
+#include <E0470Preview.h>
+#endif
 
 #include "PanelDriver.h"
 
@@ -66,6 +69,13 @@ class EpdiyDriver : public PanelDriver {
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
 
  private:
+#if FREEINK_E0470_PICKER
+  friend bool previewBusy();
+  friend bool previewBegin(PreviewState&, EpdRect, PreviewMode, int);
+  friend bool previewSubmit(PreviewState&, const uint8_t*, int);
+  PreviewState* _previewJob=nullptr;
+  EpdDrawError scanPreview(PreviewState&, int temperature);
+#endif
   bool update(enum EpdDrawMode mode, bool full);
   bool ensureOverlayPlanes();
   void prepare(const uint8_t* fb, RefreshMode mode);

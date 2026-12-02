@@ -194,6 +194,46 @@ int main() {
     driver.deepSleep(bus);
     assert(!panel::powered);
   }
+  {
+    static int selected = 12, probes = 0, restores = 0;
+    static bool failProbe = false;
+    const ReadingScanTiming timing{
+      [] { return selected; },
+      [](int us, EpdiyHighlevelState&, int) {
+        assert(us == 12); ++probes;
+        return failProbe ? EPD_DRAW_FAILED : EPD_DRAW_SUCCESS;
+      },
+      [](int us, bool success) {
+        assert(us == 12); ++restores;
+        if (!success) selected = 0;
+      },
+    };
+    auto config = testConfig();
+    config.readingTiming = &timing;
+    EpdiyDriver driver(config);
+    driver.begin(bus);
+    std::array<uint8_t, 128> gray{};
+    auto present = [&](RefreshMode mode) {
+      driver.displayGray8Start(bus, gray.data(), 16, mode);
+      driver.displayFinish(bus, nullptr);
+      assert(driver.lastRefreshSucceeded());
+    };
+    present(RefreshMode::Text);
+    present(RefreshMode::Text16);
+    present(RefreshMode::TextStatus);
+    present(RefreshMode::TextClean);
+    assert(!probes && !restores);
+    present(RefreshMode::Text);
+    assert(probes == 1 && restores == 1 && driver.lastRefreshMetrics().reading_line_us == 12);
+    failProbe = true;
+    const unsigned clears = panel::clears;
+    present(RefreshMode::Text);
+    assert(probes == 2 && restores == 2 && selected == 0);
+    assert(panel::clears == clears + 1 && driver.lastRefreshMetrics().recovered);
+    assert(panel::lastMode == MODE_GC16);
+    present(RefreshMode::Text);
+    assert(probes == 2 && driver.lastRefreshMetrics().gray_levels == 4);
+  }
   joinTasks();
   failTaskAllocation = true;
   {

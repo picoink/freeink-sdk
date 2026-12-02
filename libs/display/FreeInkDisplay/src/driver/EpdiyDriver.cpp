@@ -200,7 +200,25 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
   // The submitter owns the source only until return. Rails can rise while it
   // packs the immutable target, but the scan cannot observe partial pixels.
   while(!_targetReady.load(std::memory_order_acquire))delay(1);
-  if (_cfg.railsReady && !_cfg.railsReady()) {
+  const auto* timing = _jobReading && _jobGray4 && _panelKnown && !full ? _cfg.readingTiming : nullptr;
+  const int lineUs = timing ? timing->selected() : 0;
+  bool railsGood = !_cfg.railsReady || _cfg.railsReady();
+  if (!railsGood && lineUs) {
+    timing->end(lineUs, false);
+    epd_poweroff();
+    epd_poweron();
+    railsGood = _cfg.railsReady();
+    _panelKnown = false; // Recondition at the board timing after a supply interruption.
+    _metrics.recovered = 1;
+  }
+  if (!railsGood) {
+#if FREEINK_E0470_PICKER
+    if (_previewJob) {
+      _previewJob->error=EPD_DRAW_POWER_FAULT;
+      if (_previewJob->lineUs) _cfg.readingTiming->end(_previewJob->lineUs,false);
+      _previewJob=nullptr;
+    }
+#endif
     epd_poweroff();
     _railsHeld=false;
     _panelKnown = false;
@@ -212,12 +230,21 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
     return false;
   }
   enum EpdDrawError err;
+#if FREEINK_E0470_PICKER
+  if (_previewJob) {
+    err = scanPreview(*_previewJob, temperature());
+    _previewJob->error = err;
+    _previewJob = nullptr;
+  } else
+#endif
   if (!_panelKnown) {
     err = epd_clear_checked();
     if (err == EPD_DRAW_SUCCESS) {
       const auto* waveform=_hl.waveform;
       auto firstMode=MODE_GC16;
-      if(_jobGray4) {
+      if (_metrics.recovered) {
+        memcpy(_hl.front_fb, _rawTarget, size_t(geometry().width) * geometry().height / 2);
+      } else if (_jobGray4) {
         _hl.waveform=_cfg.readingWaveform;firstMode=MODE_GL16;
         if(_cfg.initOptions & EPD_LUT_4K)firstMode=static_cast<EpdDrawMode>(firstMode|MODE_GL4_COMPACT);
       }
@@ -237,15 +264,26 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
     if(_jobGray4){_hl.waveform=_cfg.readingWaveform;
       if(_cfg.initOptions & EPD_LUT_4K)mode=static_cast<EpdDrawMode>(mode|MODE_GL4_COMPACT);
     }
-    err = epd_hl_update_screen(&_hl, mode, temperature());
+    const int temp = temperature();
+    err = lineUs ? timing->begin(lineUs, _hl, temp) : EPD_DRAW_SUCCESS;
+    if (err == EPD_DRAW_SUCCESS) err = epd_hl_update_screen(&_hl, mode, temp);
+    if (lineUs) timing->end(lineUs, err == EPD_DRAW_SUCCESS);
     _hl.waveform=waveform;
   }
-  if(err!=EPD_DRAW_SUCCESS && _jobGray4) {
+  if(err!=EPD_DRAW_SUCCESS && _jobGray4 && !_metrics.recovered) {
     // Disable the optional waveform for this boot, and recover the immutable
     // original 16-gray candidate once. Never replay a partial optical baseline.
-    _gray4Disabled=true;_metrics.recovered=1;
+    // A faster line timing can fail independently of the baseline GL4 LUT.
+    if (!lineUs) _gray4Disabled = true;
+    _metrics.recovered = 1;
     memcpy(_hl.front_fb,_rawTarget,size_t(geometry().width)*geometry().height/2);
-    err=epd_clear_checked();
+    railsGood = !lineUs || !_cfg.railsReady || _cfg.railsReady();
+    if (!railsGood) {
+      epd_poweroff();
+      epd_poweron();
+      railsGood = _cfg.railsReady();
+    }
+    if (railsGood) err=epd_clear_checked();
     if(err==EPD_DRAW_SUCCESS)err=epd_hl_update_screen_from_white(&_hl,MODE_GC16,temperature());
     full=true;
   }
@@ -272,6 +310,7 @@ bool EpdiyDriver::update(enum EpdDrawMode mode, bool full) {
   _metrics.fault_line=scan.fault_line;
   _metrics.fault_thread=scan.fault_thread;
 
+  _metrics.reading_line_us = lineUs;
   _metrics.pixel_clock_hz=scan.pixel_clock_hz;
   _metrics.highlevel_us=(updatedAt-poweredAt)-scan.cycle_us;
   _finishedAt=micros();

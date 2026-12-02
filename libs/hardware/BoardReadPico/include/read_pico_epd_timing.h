@@ -41,6 +41,7 @@
 #pragma once
 
 #include "output_lcd/lcd_driver.h"
+#include <E0470ScanTiming.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,20 +66,7 @@ typedef enum {
     READ_PICO_EPD_SCAN_FAST,      ///< 行周期取规格允许的最短值 / Shortest legal line period
 } read_pico_epd_scan_profile_t;
 
-typedef struct {
-    int pclk_mhz;         ///< f
-    int px_per_clk;       ///< p，由总线位宽与 2bit/像素得出 / p from bus width and 2 bits/pixel
-    int line_start;       ///< L_SL，喂 le_high_time / L_SL → le_high_time
-    int line_back_porch;  ///< L_BL，喂 line_front_porch / L_BL → line_front_porch
-    int line_data;        ///< L_DL = H / p
-    int line_end;         ///< L_EL，凑行长的余量，必须写进 LCD / L_EL slack; must be written to the LCD
-    int line_clocks;      ///< H_all
-    int line_us;          ///< T_line
-    int frame_lines;      ///< V_all
-    int frame_us;         ///< T_frame
-    int frame_hz_x100;    ///< ν×100，避免为了两位小数引入浮点 / ν×100, no float for two decimals
-    int ckv_high_01us;    ///< T(L_GON)，单位 0.1µs / T(L_GON) in 0.1 µs
-} read_pico_epd_scan_t;
+typedef E0470ScanTiming read_pico_epd_scan_t;
 
 /// 按当前面板几何、像素钟与档位解一套扫描参数。pclk 会先夹到板级区间里。
 /// / Solve scan params from geometry, pixel clock, and profile. pclk is clamped first.
