@@ -90,8 +90,18 @@ class Tab5Keyboard {
       switch (id) {
         case 0: event.kind = OrderedInput::Launcher; return true;       // Ctrl+Esc
         case 32: event.kind = OrderedInput::CleanRefresh; return true; // Ctrl+R
+        case 69: event.button=OrderedInput::Language; break;
+        case 45: event.button=OrderedInput::Save; break;
+        case 58: event.button=OrderedInput::Undo; break;
+        case 34: event.button=OrderedInput::Redo; break;
+        case 60: event.button=OrderedInput::Copy; break;
+        case 59: event.button=OrderedInput::Cut; break;
+        case 61: event.button=OrderedInput::Paste; break;
+        case 44: event.button=OrderedInput::SelectAll; break;
+        case 47: event.button=OrderedInput::Find; break;
         default: return false;
       }
+      event.kind=OrderedInput::KeyboardKey;return true;
     }
     event.kind = OrderedInput::KeyboardKey;
     switch (id) {

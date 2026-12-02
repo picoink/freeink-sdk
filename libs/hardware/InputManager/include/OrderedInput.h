@@ -7,7 +7,7 @@ namespace freeink {
 struct OrderedInput {
   enum Kind : uint8_t { Key, Home, Tap, Swipe, Reset, Shortcut, Launcher, KeyboardKey, Text, CleanRefresh };
   // Navigation codes 0..6 match the InputManager buttons. Text carries an ASCII byte in button.
-  enum KeyboardCode : uint8_t { FocusNext = 7, FocusPrevious, Backspace, Delete };
+  enum KeyboardCode : uint8_t { FocusNext = 7, FocusPrevious, Backspace, Delete, Language, Save, Undo, Redo, Copy, Cut, Paste, SelectAll, Find };
   Kind kind = Reset;
   uint8_t button = 0;
   bool pressed = false;

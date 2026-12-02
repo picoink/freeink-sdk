@@ -10,3 +10,6 @@ c++ -std=c++17 -pthread -Wall -Wextra -Werror -I../../include ../../src/FreeInkU
 
 c++ -std=c++17 -Wall -Wextra -Werror -I../../include ../../src/FreeInkUI.cpp test_gray8_equivalence.cpp -o "$BUILD_DIR/test_gray8_equivalence"
 "$BUILD_DIR/test_gray8_equivalence"
+
+c++ -std=c++17 -Wall -Wextra -Werror -I../../include ../../src/FreeInkIME.cpp test_ime.cpp -o "$BUILD_DIR/test_ime"
+"$BUILD_DIR/test_ime"
