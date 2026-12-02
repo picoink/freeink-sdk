@@ -101,7 +101,10 @@ public:
     if (content(item)) target_ = identity(item);
   }
   void dismiss() { active_ = false; target_ = {}; requested_ = {}; }
-  void request(ActionId action, int16_t value) { requested_ = {action, value}; }
+  void request(ActionId action, int16_t value) {
+    active_ = true;
+    requested_ = {action, value};
+  }
   int index(const Interaction* items, size_t n) const {
     if (active_) for (size_t i = 0; i < n; ++i)
       if (content(items[i]) && target_.matches(items[i])) return int(i);

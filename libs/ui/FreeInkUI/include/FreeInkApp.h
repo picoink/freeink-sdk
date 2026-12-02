@@ -868,12 +868,15 @@ public:
   }
 
   // Called while building a paged list, after its visible controls are registered.
-  void focusBuiltControl(ActionId action, int16_t value) {
+  void focusBuiltControl(ActionId action, int16_t value, bool activateKeyboard = false) {
     for (size_t i = 0; i < interactions_.count(); ++i) {
       const auto& item = interactions_.data()[i];
       if (item.action == action && item.value == value && acceptsInput(item.inputMask, InputFocus)) {
         if constexpr (KeyboardFocus) {
-          if (keyboard_.active()) { keyboard_.request(action,value); return; }
+          if (activateKeyboard || keyboard_.active()) {
+            keyboard_.request(action, value);
+            return;
+          }
         }
         interactions_.setFocusedIndex(i);
         return;
