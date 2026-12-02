@@ -52,6 +52,14 @@ class SDCardManager {
 #endif
   // Returns the total card capacity in bytes. Cached at begin(); 0 if not mounted.
   uint64_t sdTotalBytes() const;
+  bool allocationSpace(uint64_t& bytes, uint32_t& cluster) {
+    if (!ready()) return false;
+    const auto free = vol().freeClusterCount();
+    cluster = vol().bytesPerCluster();
+    if (free < 0 || !cluster) return false;
+    bytes = uint64_t(free) * cluster;
+    return true;
+  }
   // Returns used space in bytes, cached with a 20-second TTL (freeClusterCount
   // scans the FAT and is too slow to call on every frame). 0 if not mounted or
   // the cluster count cannot be determined.

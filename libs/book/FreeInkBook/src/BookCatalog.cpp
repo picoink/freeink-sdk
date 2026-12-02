@@ -26,8 +26,8 @@ namespace {
 // v2: added the stored stylesheet section (compacted CssRule array), so open()
 // never re-parses CSS from the container. Existing v1 catalog.fibc files read
 // as Stale and rebuild.
-// Rebuild catalogs created before navigation rejected truncated targets.
-constexpr uint32_t kCatalogVersion = 3;
+// Version 4 identifies cacheable markup and media in each entry record.
+constexpr uint32_t kCatalogVersion = 4;
 constexpr uint32_t kMagic = 0x43424946u;  // 'F''I''B''C' little-endian
 constexpr uint32_t kNoOffset = 0xFFFFFFFFu;
 constexpr uint16_t kNoSpine16 = 0xFFFFu;
@@ -165,7 +165,7 @@ struct BuildEntry {
   uint32_t compressedSize;
   uint32_t uncompressedSize;
   uint16_t method;
-  uint16_t pad;
+  uint16_t resourceKind;
 };
 
 int cmpBuildEntry(const void* a, const void* b) {
@@ -276,7 +276,7 @@ BookStatus scanCentralDirectory(BookSource& source, Arena& scratch, BuildEntry**
     e.compressedSize = le32(hdr + 20);
     e.uncompressedSize = le32(hdr + 24);
     e.localHeaderOffset = le32(hdr + 42);
-    e.pad = 0;
+    e.resourceKind = 0;
     e.nameHash = 2166136261u;  // FNV-1a basis, matches ZipCatalog::hashPath
     if (!reader.readHashed(nameLen, &e.nameHash)) {
       scratch.release(marked);
@@ -453,7 +453,7 @@ class OpfCountHandler : public XmlHandler {
 // Manifest strings never persist in RAM.
 class OpfFillHandler : public XmlHandler {
  public:
-  OpfFillHandler(Arena& strArena, SectionWriter& pool, const BuildEntry* entries,
+  OpfFillHandler(Arena& strArena, SectionWriter& pool, BuildEntry* entries,
                  uint16_t entryCount, const char* opfDir)
       : strArena_(strArena), pool_(pool), entries_(entries), entryCount_(entryCount),
         opfDir_(opfDir) {}
@@ -526,6 +526,14 @@ class OpfFillHandler : public XmlHandler {
 
     const char* properties = attrLocal(atts, "properties");
     const char* mediaType = attrLocal(atts, "media-type");
+    if (row >= 0 && mediaType) {
+      auto& kind = entries_[row].resourceKind;
+      if (!strcmp(mediaType, "application/xhtml+xml") || !strcmp(mediaType, "text/html") ||
+          !strcmp(mediaType, "text/css") || !strcmp(mediaType, "application/x-dtbncx+xml") ||
+          hasToken(properties, "nav")) kind = BookCatalog::Text;
+      else if (!strncmp(mediaType, "image/", 6)) kind = BookCatalog::Image;
+      else if (strstr(mediaType, "font") || strstr(mediaType, "opentype")) kind = BookCatalog::Font;
+    }
     if (hasToken(properties, "nav") && navManifestIdx < 0) {
       navManifestIdx = static_cast<int>(mi);
       copyTocHref(resolved, /*isNav=*/true);
@@ -555,6 +563,8 @@ class OpfFillHandler : public XmlHandler {
     for (size_t mi = 0; mi < manifestUsed; ++mi) {
       if (mIdHash[mi] == idHash) {
         spineEntryIdx[spineUsed] = mEntryIdx[mi];
+        if (mEntryIdx[mi]!=kNoEntry16 && entries_[mEntryIdx[mi]].resourceKind==BookCatalog::Other)
+          entries_[mEntryIdx[mi]].resourceKind=BookCatalog::Text;
         spineNameOff[spineUsed] = mNameOff[mi];
         ++spineUsed;
         return;
@@ -574,7 +584,7 @@ class OpfFillHandler : public XmlHandler {
 
   Arena& strArena_;
   SectionWriter& pool_;
-  const BuildEntry* entries_;
+  BuildEntry* entries_;
   uint16_t entryCount_;
   const char* opfDir_;
   int inManifest_ = 0;
@@ -838,6 +848,7 @@ BookStatus BookCatalog::build(BookSource& source, CacheStorage& cache, Arena& sc
     const int row =
         findBuildEntry(entries, entryCount, ZipCatalog::hashPath("META-INF/container.xml"));
     if (row < 0) return BookStatus::NotEpub;
+    entries[row].resourceKind = BookCatalog::Text;
     const ZipEntry containerEntry = toZipEntry(entries[row]);
     const size_t marked = scratch.mark();
     const char* parsedPath = nullptr;
@@ -849,6 +860,7 @@ BookStatus BookCatalog::build(BookSource& source, CacheStorage& cache, Arena& sc
   }
   const int opfRow = findBuildEntry(entries, entryCount, ZipCatalog::hashPath(opfPath));
   if (opfRow < 0) return BookStatus::NotEpub;
+  entries[opfRow].resourceKind = BookCatalog::Text;
   const ZipEntry opfEntry = toZipEntry(entries[opfRow]);
   if (!dirName(opfPath, opfDir, kMaxPath)) return BookStatus::Unsupported;
 
@@ -1048,7 +1060,7 @@ BookStatus BookCatalog::build(BookSource& source, CacheStorage& cache, Arena& sc
     rec.compressedSize = entries[i].compressedSize;
     rec.uncompressedSize = entries[i].uncompressedSize;
     rec.method = entries[i].method;
-    rec.reserved = 0;
+    rec.reserved = entries[i].resourceKind;
     if (!writer.write(&rec, sizeof(rec))) break;
   }
 
@@ -1304,8 +1316,15 @@ BookStatus BookCatalog::open(BookSource& source, CacheStorage& cache, Arena& boo
     sheet_.contentHash = footer.cssContentHash;
   }
 
+  fingerprint_ = fingerprint;
   zipView_.owner_ = this;
   return BookStatus::Ok;
+}
+
+bool BookCatalog::sourceEntries(size_t first, SourceEntry* out, size_t count) const {
+  static_assert(sizeof(SourceEntry) == sizeof(EntryRec), "source index record layout");
+  return isOpen() && first <= entryCount_ && count <= entryCount_ - first &&
+         readCacheFully(*cache_, entryRecordsOff_ + first * sizeof(EntryRec), out, count * sizeof(EntryRec));
 }
 
 uint32_t BookCatalog::spineSize(const size_t index) const {
