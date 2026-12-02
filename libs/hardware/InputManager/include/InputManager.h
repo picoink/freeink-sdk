@@ -288,6 +288,7 @@ class InputManager {
   // Cooperatively stop between polls, never while the worker owns the I2C bus.
   // On timeout the worker/queues remain owned; do not power down peripherals.
   bool endAsync(uint32_t timeoutMs = 2000);
+  bool keyboardConnected() const { return keyboardConnected_.load(); }
   bool asyncRunning() const { return _asyncTask != nullptr; }
   bool popHomeKey(bool& longPress);
 
@@ -384,6 +385,7 @@ class InputManager {
   };
   QueueHandle_t _asyncMultiTouchPinchQueue = nullptr;
   TaskHandle_t _asyncTask = nullptr;
+  std::atomic<bool> keyboardConnected_{false};
   // 0 stopped, 1 running, 2 stop requested. CAS makes timeout cancellation
   // race-free with the worker acknowledgement.
   std::atomic<uint8_t> _asyncState{0};

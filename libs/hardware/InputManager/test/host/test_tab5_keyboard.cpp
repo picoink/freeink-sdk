@@ -48,9 +48,9 @@ int main() {
     });
   };
   bus.online = false;
-  poll(5); poll(10); assert(bus.probes == 1);
+  poll(5); poll(10); assert(bus.probes == 1 && !kb.connected());
   bus.online = true;
-  bus.tap(44); poll(1005); assert(bus.mode == 0 && typed.empty());
+  bus.tap(44); poll(1005); assert(bus.mode == 0 && typed.empty() && kb.connected());
   bus.edge(43,true); bus.tap(44); bus.edge(43,false); bus.tap(44);
   bus.edge(42,true); bus.tap(22); bus.tap(39); bus.tap(54); bus.edge(42,false);
   poll(1015); assert(typed == "Aa/:=");
@@ -77,7 +77,7 @@ int main() {
   bus.fifo.push_back(0xfe); bus.fifo.push_back(0xff);
   poll(1045); assert(typed == "qwertyuiop;'a");
   bus.edge(43,true); poll(1055);
-  bus.online = false; poll(1065); assert(events.back().kind == OrderedInput::Reset);
+  bus.online = false; poll(1065); assert(!kb.connected() && events.back().kind == OrderedInput::Reset);
   bus.online = true; poll(2065); bus.tap(44); poll(2075); assert(typed.back() == 'a');
   bus.edge(56,true); poll(2085);
   for (unsigned i = 0; i < 16; ++i) bus.tap(44);

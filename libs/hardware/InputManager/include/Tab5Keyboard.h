@@ -6,6 +6,7 @@ namespace freeink {
 // UserDemo, components/m5_tab5_keyboard_component and m5tab5_keyboard_def.h.
 class Tab5Keyboard {
  public:
+  bool connected() const { return connected_; }
   // Transport owns the device handle. read/write each perform one register transaction.
   template<class Transport, class Emit>
   void poll(Transport& bus, uint32_t now, Emit emit) {

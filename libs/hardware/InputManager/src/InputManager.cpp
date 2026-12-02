@@ -448,6 +448,7 @@ void InputManager::asyncPoll() {
     if (_asyncState.load() == 2) {
 #if FREEINK_TAB5_KEYBOARD
       keyboard.stop();
+      keyboardConnected_.store(false);
 #endif
       uint8_t stopping = 2;
       if (_asyncState.compare_exchange_strong(stopping, 0)) return;
@@ -457,6 +458,7 @@ void InputManager::asyncPoll() {
       keyboard.keyboard.poll(keyboard, millis(), [this](freeink::OrderedInput event) {
         return publishEvent(event);
       });
+      keyboardConnected_.store(keyboard.keyboard.connected());
     }
 #endif
     update();
