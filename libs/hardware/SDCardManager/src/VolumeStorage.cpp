@@ -17,9 +17,14 @@
 #define INTERNAL_FS LittleFS
 #elif FREEINK_INTERNAL_FAT
 #include <FFat.h>
+#include <esp_vfs_fat.h>
+#include <ff.h>
 #define INTERNAL_FS FFat
 #endif
 
+#ifdef FREEINK_HOST
+namespace freeink::host {bool allocationSpace(bool,uint64_t&,uint32_t&);}
+#endif
 namespace freeink {
 namespace {
 using Lock = std::lock_guard<std::recursive_mutex>; StorageIoStats io[2];
@@ -99,6 +104,32 @@ StoragePath VolumeStorage::resolve(const char* name) const {
     start = end+1;
   }
   result.valid = true; return result;
+}
+bool VolumeStorage::space(StorageVolume volume, uint64_t& available, uint32_t& unit) const {
+  Lock lock(storageMutex());
+  if (!ready(volume)) return false;
+#ifdef FREEINK_HOST
+  return host::allocationSpace(volume == StorageVolume::Internal, available, unit);
+#else
+  if (volume == StorageVolume::Tf) return SdMan.allocationSpace(available, unit);
+#if FREEINK_INTERNAL_FAT
+  // Internal FAT is mounted first. TF uses SdFat, independent of IDF FatFs.
+  // Confirm its geometry against the named VFS mount before admitting growth.
+  FATFS* fs = nullptr;
+  DWORD count = 0;
+  uint64_t total = 0;
+  if (esp_vfs_fat_info("/internal", &total, &available) != ESP_OK ||
+      f_getfree("0:", &count, &fs) != FR_OK || !fs) return false;
+#if FF_MAX_SS == FF_MIN_SS
+  unit = uint32_t(fs->csize) * FF_MIN_SS;
+#else
+  unit = uint32_t(fs->csize) * fs->ssize;
+#endif
+  return unit && total == uint64_t(fs->n_fatent - 2) * unit && available == uint64_t(count) * unit;
+#else
+  return false;
+#endif
+#endif
 }
 StorageFile VolumeStorage::open(const char* name, oflag_t flags) {
   Lock lock(storageMutex()); StorageFile file;

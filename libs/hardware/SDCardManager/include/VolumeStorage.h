@@ -75,6 +75,7 @@ class VolumeStorage {
   static StorageVolume contentVolume();
   static const char* root(StorageVolume);
   bool ready(StorageVolume) const;
+  bool space(StorageVolume, uint64_t& available, uint32_t& cluster) const;
   bool ready() const { return ready(StorageVolume::Tf) || ready(StorageVolume::Internal); }
   // Only the S31 LCD + native SDMMC backend is eligible for the separately
   // admitted read-only prefetch path. Other boards keep exclusive I/O.
