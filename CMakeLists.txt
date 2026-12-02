@@ -18,6 +18,7 @@ file(GLOB _display_srcs
 idf_component_register(
   SRCS ${_display_srcs}
        "libs/ui/FreeInkUI/src/FreeInkUI.cpp"
+       "libs/ui/FreeInkUI/src/FreeInkIME.cpp"
        "libs/font/FreeInkFont/src/TtfFont.cpp"
        "libs/font/FreeInkFont/src/Gsub.cpp"
        "libs/font/FreeInkFont/src/Gpos.cpp"
