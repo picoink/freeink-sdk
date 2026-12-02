@@ -86,8 +86,12 @@ class Tab5Keyboard {
     shiftUsed_ |= shift;
     event.pressed = true;
     if (held(4, 0) || held(4, 1)) {
-      if (held(4, 0) && !held(4, 1) && id == 0) { event.kind = OrderedInput::Launcher; return true; }
-      return false;
+      if (!held(4, 0) || held(4, 1)) return false;
+      switch (id) {
+        case 0: event.kind = OrderedInput::Launcher; return true;       // Ctrl+Esc
+        case 32: event.kind = OrderedInput::CleanRefresh; return true; // Ctrl+R
+        default: return false;
+      }
     }
     event.kind = OrderedInput::KeyboardKey;
     switch (id) {

@@ -65,6 +65,11 @@ int main() {
   const int nav[]{7,8,-1,0,1,2,3,4,5,9,10};
   for (unsigned i = 0; i < events.size(); ++i)
     if (i != 2) assert(events[i].kind == OrderedInput::KeyboardKey && events[i].button == nav[i]);
+  events.clear(); typed.clear();
+  bus.edge(56,true); bus.edge(32,true); bus.edge(32,true); bus.edge(32,false);
+  bus.edge(57,true); bus.tap(32); bus.edge(57,false); bus.edge(56,false);
+  bus.tap(32); poll(1040);
+  assert(events.size() == 2 && events[0].kind == OrderedInput::CleanRefresh && typed == "r");
   // Bursts retain FIFO order. Duplicate edges, invalid coordinates and the empty sentinel emit nothing.
   typed.clear();
   for (int id = 29; id <= 40; ++id) bus.tap(id);
