@@ -17,6 +17,7 @@ constexpr uint32_t kFooterSize = 24;  // v3: + anchors + totalChars
 // bytesConsumed + bytesTotal, sealed with "FIBx" instead of "FIBX". Old
 // readers see a magic mismatch and treat the file as Stale — safe.
 constexpr uint32_t kPartialFooterSize = 32;
+constexpr uint16_t kIncludesNamedAnchors = 0x8000;
 constexpr uint32_t kMaxBlobSize = 128 * 1024;  // sanity bound on one page
 
 void putU16(uint8_t* p, uint16_t v) {
@@ -134,7 +135,7 @@ bool PageCacheWriter::begin(CacheStorage& storage, const char* name, uint32_t ge
   header[2] = 'B';
   header[3] = 'P';
   putU16(header + 4, kFormatVersion);
-  putU16(header + 6, kMaxAnchors);
+  putU16(header + 6, kIncludesNamedAnchors | kMaxAnchors);
   putU32(header + 8, generationHash);
   return writeRaw(header, sizeof(header));
 }
@@ -468,8 +469,9 @@ BookStatus PageCacheReader::open(CacheStorage& storage, const char* name, uint32
     anchorHashes_[a] = getU32(rec);
     anchorChars_[a] = getU32(rec + 4);
   }
-  const uint16_t capacity = getU16(header + 6);
-  completeAnchorIndex_ = !isPartial_ && anchorCount < capacity;
+  const uint16_t anchorInfo = getU16(header + 6);
+  const uint16_t capacity = anchorInfo & ~kIncludesNamedAnchors;
+  completeAnchorIndex_ = !isPartial_ && (anchorInfo & kIncludesNamedAnchors) && anchorCount < capacity;
   anchorCount_ = anchorCount;
   pageCount_ = pageCount;
   return BookStatus::Ok;

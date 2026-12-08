@@ -12,7 +12,8 @@
 // exactly.
 //
 // File format (little-endian, all fields packed):
-//   header : 'F''I''B''P' u16 version u16 anchorCapacity u32 generationHash
+//   header : 'F''I''B''P' u16 version u16 anchorInfo u32 generationHash
+//            anchorInfo: bit 15 includes HTML named anchors, bits 0..14 hold capacity
 //   blobs  : per page — u32 charStart, u16 runCount, u16 reserved, then runs
 //            {i16 x, i16 baselineY, u16 sizePx, u8 flags, u8 reserved,
 //             u16 textLen, bytes}

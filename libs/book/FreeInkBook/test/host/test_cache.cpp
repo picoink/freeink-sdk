@@ -469,18 +469,20 @@ void testAnchorCoverage(HostCacheStorage& cache) {
     CHECK(reader.charForAnchor(0, &ch) && ch == 10);
     CHECK(!reader.charForAnchor(count, &ch));
 
-    // Existing v3 caches have zeroes in the reserved capacity field.
-    FILE* file = std::fopen(cache.path(name), "r+b");
-    CHECK(file != nullptr);
-    if (file) {
-      uint8_t legacy[2]{};
-      std::fseek(file, 6, SEEK_SET);
-      std::fwrite(legacy, 1, sizeof(legacy), file);
-      std::fclose(file);
-      index.reset();
-      CHECK(reader.open(cache, name, generation, index) == BookStatus::Ok);
-      CHECK(!reader.hasCompleteAnchorIndex());
-      CHECK(reader.charForAnchor(0, &ch) && ch == 10);
+    // Earlier v3 writers stored zero or a capacity for IDs alone.
+    for (uint8_t high : {0, 2}) {
+      FILE* file = std::fopen(cache.path(name), "r+b");
+      CHECK(file != nullptr);
+      if (file) {
+        uint8_t legacy[2]{0, high};
+        std::fseek(file, 6, SEEK_SET);
+        std::fwrite(legacy, 1, sizeof(legacy), file);
+        std::fclose(file);
+        index.reset();
+        CHECK(reader.open(cache, name, generation, index) == BookStatus::Ok);
+        CHECK(!reader.hasCompleteAnchorIndex());
+        CHECK(reader.charForAnchor(0, &ch) && ch == 10);
+      }
     }
   }
   cache.remove(name);
