@@ -1,3 +1,4 @@
+#include <BatteryMonitor.h>
 #include <BoardConfig.h>
 #include <Cx25601n.h>
 #include <array>
@@ -7,6 +8,7 @@
 static std::array<std::array<uint8_t, 256>, 128> regs;
 static int operations = 0, failAt = 0;
 static unsigned unlockStep = 0;
+static bool failCurrent = false, failPhase = false;
 static bool fail() { return ++operations == failAt; }
 bool hostI2cWrite(uint8_t addr, const std::vector<uint8_t>& bytes) {
   if (fail()) return false;
@@ -23,7 +25,8 @@ bool hostI2cWrite(uint8_t addr, const std::vector<uint8_t>& bytes) {
   return true;
 }
 bool hostI2cRead(uint8_t addr, uint8_t reg, uint8_t* out, size_t size) {
-  if (fail()) return false;
+  if (fail() || (failCurrent && addr == 0x55 && reg == 0x0C) ||
+      (failPhase && addr == 0x6B && reg == 0x1E)) return false;
   for (size_t i = 0; i < size; ++i) out[i] = regs[addr][reg + i];
   return true;
 }
@@ -33,8 +36,92 @@ static void reset() {
   regs[0x20][0] = regs[0x20][1] = 0xFF;
   freeink::metalio_plus::readyFlag() = true;
 }
+static void checkBatteryReadings() {
+  BatteryMonitor monitor;
+  auto sample = [&](int16_t current, uint16_t mv, uint8_t phaseAndInput) {
+    regs[0x55][0x08] = uint8_t(mv);
+    regs[0x55][0x09] = uint8_t(mv >> 8);
+    regs[0x55][0x0C] = uint8_t(current);
+    regs[0x55][0x0D] = uint8_t(uint16_t(current) >> 8);
+    regs[0x55][0x2C] = 100;  // An uncalibrated gauge must not hide the indicator.
+    regs[0x6B][0x1E] = phaseAndInput;
+    auto s = monitor.readStatus();
+    assert(s.currentKnown == !failCurrent);
+    if (s.currentKnown) assert(s.currentMilliamps == current);
+    assert(monitor.isCharging() == s.charging);
+    bool known = false;
+    assert(monitor.isExternalPowerPresent(&known) == s.externalPower && known == s.externalPowerKnown);
+    uint16_t percent = 1234;
+    assert(monitor.readPercentageChecked(percent) == s.percentageKnown);
+    assert(percent == (s.percentageKnown ? s.percentage : 1234));
+    assert(monitor.readPercentage() == s.percentage);
+    return s;
+  };
+  hostMillis = 1000;
+  auto s = sample(80, 3702, 0);
+  assert(!s.percentageKnown && !s.chargingKnown && s.externalPower);
+  hostMillis = 3000;
+  for (int16_t current : {-300, -5, 0, 5, 6, 240}) {
+    s = sample(current, 3702, 0x10);  // CV with unclassified VBUS
+    assert(s.percentageKnown && s.percentage == 50);  // Discharge curve, then direction change.
+    assert(s.chargingKnown && s.charging == (current > 5));
+    assert(s.externalPowerKnown && s.externalPower);
+  }
+  s = sample(0, 3702, 0);
+  assert(s.chargingKnown && !s.charging && !s.externalPowerKnown);
+  s = sample(-150, 3702, 7);
+  assert(s.externalPowerKnown && !s.externalPower && !s.charging);
+  failPhase = true;
+  s = sample(100, 3702, 0);
+  assert(s.chargingKnown && s.charging && s.externalPowerKnown && s.externalPower);
+  failCurrent = true;
+  s = sample(100, 3702, 0);
+  assert(!s.chargingKnown && !s.percentageKnown && !s.externalPowerKnown);
+  failPhase = false;
+  s = sample(100, 3702, 0x13);
+  assert(!s.chargingKnown && s.externalPowerKnown && s.externalPower);
+  failCurrent = false;
+  s = sample(100, 65535, 0);
+  assert(!s.millivoltsKnown && !s.chargingKnown && !s.percentageKnown && s.externalPower);
+
+  // Reach the last display step below full, then exercise the hold, interrupted
+  // samples and the separate exit threshold without changing the charging IC.
+  for (int i = 0; i < 200; ++i) {
+    hostMillis += 2000;
+    s = sample(80, 4299, 0);
+  }
+  assert(s.percentage == 95 && s.charging && !s.fullInferred);
+  for (int i = 0; i < 15; ++i) {
+    hostMillis += 2000;
+    s = sample(80, 4300, 0);
+    assert(s.charging && s.percentage == 95);
+  }
+  hostMillis += 10000;  // A gap cannot count as uninterrupted time above 4300 mV.
+  assert(sample(80, 4300, 0).charging);
+  for (int i = 0; i < 14; ++i) {
+    hostMillis += 2000;
+    assert(sample(80, 4300, 0).charging);
+  }
+  failCurrent = true;
+  assert(!sample(80, 4300, 0).chargingKnown);
+  failCurrent = false;
+  for (int i = 0; i < 15; ++i) {
+    hostMillis += 2000;
+    assert(sample(80, 4300, 0).charging);
+  }
+  hostMillis += 2000;
+  s = sample(80, 4300, 0);
+  assert(s.percentage == 100 && !s.charging && s.chargingKnown && s.fullInferred);
+  s = sample(80, 4280, 0);
+  assert(s.percentage == 100 && !s.charging && s.fullInferred);
+  s = sample(80, 4279, 0);
+  assert(s.percentage == 95 && s.charging && !s.fullInferred);
+}
+
 int main() {
   using Charger = freeink::Cx25601n;
+  reset();
+  checkBatteryReadings();
   reset();
   Charger charger;
   assert(charger.begin());

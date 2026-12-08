@@ -8,6 +8,7 @@
 #include <BoardConfig.h>
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <Cx25601n.h>
+#include "MetalioBatteryDisplay.h"
 #endif
 #include <I2cBusLock.h>
 #include <M5Pm1.h>
@@ -709,6 +710,9 @@ bool BatteryMonitor::hasM5Pm1Backend() const {
 }
 
 uint16_t BatteryMonitor::readPercentage() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return readStatus().percentage;
+#endif
 #if FREEINK_DEVICE_READ_PICO
   if (_boardBattery) return readStatus().percentage;
 #endif
@@ -734,6 +738,11 @@ uint16_t BatteryMonitor::readPercentage() const {
 }
 
 bool BatteryMonitor::readPercentageChecked(uint16_t& out) const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto status = readStatus();
+  if (status.percentageKnown) out = status.percentage;
+  return status.percentageKnown;
+#endif
 #if FREEINK_DEVICE_READ_PICO
   if (_boardBattery) { auto s = readStatus(); if (s.percentageKnown) out = s.percentage; return s.percentageKnown; }
 #endif
@@ -862,6 +871,32 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
 #if FREEINK_BATTERY_I2C_GAUGE
   if (hasGaugeBackend()) {
     status.supported = true;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    const freeink::I2cBusLock lock;
+    static MetalioBatteryDisplay display;
+    uint16_t mv = 0, raw = 0;
+    status.millivoltsKnown = readGaugeMillivolts(mv) && mv >= 2500 && mv <= 5000;
+    if (status.millivoltsKnown) status.millivolts = mv;
+    status.currentKnown = readReg16(BoardConfig::ACTIVE.batteryGauge.gaugeAddr, BQ27220_CURRENT, raw);
+    status.currentMilliamps = static_cast<int16_t>(raw);
+    status.percentageKnown = display.update(millis(), mv, status.currentMilliamps,
+                                            status.millivoltsKnown && status.currentKnown, status.percentage);
+    const bool takingCharge = status.currentKnown && status.currentMilliamps > MetalioBatteryDisplay::currentDeadbandMa;
+    const bool full = status.percentageKnown && status.percentage == 100;
+    status.chargingKnown = status.currentKnown && (!takingCharge || status.percentageKnown);
+    status.charging = status.chargingKnown && takingCharge && !full;
+
+    freeink::Cx25601n::Status charger;
+    if (freeink::Cx25601n::readStatus(charger) && charger.externalPowerKnown()) {
+      status.externalPowerKnown = true;
+      status.externalPower = charger.externalPower();
+    } else if (takingCharge) {
+      // With DP/DM disabled the input classification may be zero even on USB.
+      status.externalPowerKnown = true;
+      status.externalPower = true;
+    }
+    status.fullInferred = full && status.externalPower;
+#else
     uint16_t soc = 0;
     if (readGaugeSoc(soc)) {
       status.percentageKnown = true;
@@ -884,14 +919,6 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
     }
     status.chargingKnown = chargingKnown;
     status.charging = charging;
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    freeink::Cx25601n::Status charger;
-    status.chargingKnown = freeink::Cx25601n::readStatus(charger);
-    status.externalPowerKnown = status.chargingKnown && charger.externalPowerKnown();
-    if (status.chargingKnown) {
-      status.externalPower = charger.externalPower();
-      status.charging = charger.charging();
-    }
 #endif
     return status;
   }
@@ -987,8 +1014,7 @@ bool BatteryMonitor::isCharging() const {
   if (_boardBattery) return readStatus().charging;
 #endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  freeink::Cx25601n::Status charger;
-  return freeink::Cx25601n::readStatus(charger) && charger.charging();
+  return readStatus().charging;
 #endif
 #if FREEINK_BATTERY_I2C_GAUGE
   // Gauge boards: prefer a charger IC's status (BQ25896), else fall back to the
@@ -1026,10 +1052,9 @@ bool BatteryMonitor::isExternalPowerPresent(bool* known) const {
   if (_boardBattery) { auto s = readStatus(); if (known) *known = s.externalPowerKnown; return s.externalPower; }
 #endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  freeink::Cx25601n::Status charger;
-  const bool ok = freeink::Cx25601n::readStatus(charger);
-  if (known) *known = ok && charger.externalPowerKnown();
-  return ok && charger.externalPower();
+  const auto status = readStatus();
+  if (known) *known = status.externalPowerKnown;
+  return status.externalPower;
 #endif
   bool observed = false;
 #if FREEINK_BATTERY_I2C_GAUGE
