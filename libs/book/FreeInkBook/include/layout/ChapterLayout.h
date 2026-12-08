@@ -68,7 +68,7 @@ struct PageImage {
   const char* href;
   int16_t x;
   int16_t y;        // top edge
-  uint16_t width;   // placement size (aspect-preserving, never upscaled)
+  uint16_t width;   // placement size (aspect-preserving)
   uint16_t height;
 };
 

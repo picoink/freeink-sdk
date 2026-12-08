@@ -178,7 +178,18 @@ void applyDeclaration(CssDecl* decl, const char* prop, uint32_t propLen, const c
       if (bottom >= 0) decl->marginBottomPct = static_cast<int16_t>(bottom > 1000 ? 1000 : bottom);
       if (left >= 0) decl->marginLeftPct = static_cast<int16_t>(left > 1000 ? 1000 : left);
     }
+  } else if ((propIs("height") || propIs("width")) && valueLen > 2 &&
+             !strncmp(value + valueLen - 2, "em", 2) && value[valueLen - 3] != 'r') {
+    const auto pct = lengthToPct(value, valueLen);
+    if (pct > 0 && pct <= 10000) {
+      if (propIs("height")) decl->imageHeightEmPct = pct;
+      else decl->imageWidthEmPct = pct;
+    }
   } else if (propIs("display")) {
+    if (valueIs("block") || valueIs("inline") || valueIs("inline-block")) {
+      decl->displayBlock = valueIs("block");
+      decl->displayNone = 0;
+    }
     if (valueIs("none")) decl->displayNone = 1;
   } else if (propIs("text-decoration") || propIs("text-decoration-line")) {
     if (valueIs("underline")) decl->underline = 1;
@@ -247,6 +258,9 @@ void CssDecl::applyOver(const CssDecl& over) {
   if (over.marginLeftPct >= 0) marginLeftPct = over.marginLeftPct;
   if (over.marginTopPct >= 0) marginTopPct = over.marginTopPct;
   if (over.marginBottomPct >= 0) marginBottomPct = over.marginBottomPct;
+  if (over.imageHeightEmPct >= 0) imageHeightEmPct = over.imageHeightEmPct;
+  if (over.imageWidthEmPct >= 0) imageWidthEmPct = over.imageWidthEmPct;
+  if (over.displayBlock >= 0) displayBlock = over.displayBlock;
   if (over.displayNone >= 0) displayNone = over.displayNone;
   if (over.underline >= 0) underline = over.underline;
   if (over.vertAlign >= 0) vertAlign = over.vertAlign;

@@ -10,6 +10,7 @@
 
 #include "layout/ChapterLayout.h"
 
+#include <algorithm>
 #include <new>
 
 #include "BookProfile.h"
@@ -796,7 +797,7 @@ class LayoutEngine : public XmlHandler {
     const bool isLink = strcmp(local, "a") == 0;
     const char* anchorName = isLink ? attrLocal(atts, "name") : nullptr;
     if (id || anchorName) {
-      const auto offset = parCharBase_ + countChars(parText_, parLen_);
+      const auto offset = parCharBase_ + textCharsBefore(parLen_);
       if (id) sink_.onAnchor(ZipCatalog::hashPath(id), offset);
       if (anchorName && (!id || strcmp(id, anchorName) != 0))
         sink_.onAnchor(ZipCatalog::hashPath(anchorName), offset);
@@ -830,8 +831,7 @@ class LayoutEngine : public XmlHandler {
       const char* src = attrLocal(atts, "src");
       if (src == nullptr) src = attrLocal(atts, "href");  // SVG xlink:href
       if (src != nullptr && !stack_[stackTop_].displayNone) {
-        flushParagraph();
-        placeImage(src);
+        placeImage(src, decl);
       }
     } else {
       noteStyleChange();  // inline element may have changed flags/size
@@ -1022,16 +1022,57 @@ class LayoutEngine : public XmlHandler {
     }
   }
 
+  // Paths grow backwards into the unused end of the paragraph buffer. They
+  // must survive page emission, which resets the separate page arena.
+  struct InlineImage {
+    uint16_t offset, path, width, height;
+  };
+  InlineImage icons_[kMaxImagesPerPage];
+  uint16_t iconCount_ = 0;
+  uint16_t pathStart_ = kParTextCap;
+  static constexpr uint32_t kImageToken = 0x80000000u;
+
+  bool appendImage(const char* href, uint16_t w, uint16_t h) {
+    const size_t bytes = strlen(href) + 1;
+    if (bytes + 8 >= kParTextCap) return false;
+    if (iconCount_ == kMaxImagesPerPage || parLen_ + bytes + 8 >= pathStart_) {
+      continueParagraph();
+    }
+    if (pendingSpace_) {
+      appendRaw(' ');
+      pendingSpace_ = false;
+    }
+    noteStyleChange();
+    pathStart_ -= bytes;
+    memcpy(parText_ + pathStart_, href, bytes);
+    icons_[iconCount_++] = {static_cast<uint16_t>(parLen_), pathStart_, w, h};
+    // U+FFFC gives the Unicode line breaker an indivisible inline object.
+    appendRaw(char(0xef));
+    appendRaw(char(0xbf));
+    appendRaw(char(0xbc));
+    return true;
+  }
+
+  uint32_t textCharsBefore(uint32_t end) const {
+    uint32_t count = countChars(parText_, end);
+    for (uint16_t n = 0; n < iconCount_ && icons_[n].offset < end; ++n) --count;
+    return count;
+  }
+
+  void continueParagraph() {
+    const ParaStyle style = para_;
+    flushParagraph();
+    para_ = style;
+    para_.spaceBeforePct = 0;
+    continued_ = true;
+  }
+
   void appendRaw(char c) {
     // Cut before a lead byte when its sequence might not fit, never mid-codepoint.
     const bool lead = (static_cast<uint8_t>(c) & 0xC0) != 0x80;
-    if (parLen_ + 1 >= kParTextCap || (lead && parLen_ + 4 >= kParTextCap)) {
+    if (parLen_ + 1 >= pathStart_ || (lead && parLen_ + 4 >= pathStart_)) {
       // Pathological paragraph: flush what we have and continue seamlessly.
-      const ParaStyle style = para_;
-      flushParagraph();
-      para_ = style;
-      para_.spaceBeforePct = 0;
-      continued_ = true;  // continuation lines get no first-line indent
+      continueParagraph();
     }
     if (spanCount_ == 0) {
       spans_[spanCount_++] = {0, currentFlags(), currentSizePct(),
@@ -1113,7 +1154,7 @@ class LayoutEngine : public XmlHandler {
 
   // --- images ----------------------------------------------------------------
 
-  void placeImage(const char* src) {
+  void placeImage(const char* src, const CssDecl& decl) {
     const size_t marked = scratch_.mark();
     const char* resolved =
         zip_ != nullptr ? resolveHref(scratch_, chapterDir_, src, nullptr) : nullptr;
@@ -1138,34 +1179,53 @@ class LayoutEngine : public XmlHandler {
       return;
     }
 
-    // Fit within the content box, preserving aspect, never upscaling.
+    // Resolve the author size first, then constrain it to the page.
     const int32_t contentW = params_.pageWidth - params_.marginLeft - params_.marginRight;
     const int32_t contentH = params_.pageHeight - params_.marginTop - params_.marginBottom;
     int32_t w = info.width;
     int32_t h = info.height;
+    const int32_t em = sizePxForPct(currentSizePct());
+    if (decl.imageHeightEmPct > 0) {
+      h = std::max<int32_t>(1, em * decl.imageHeightEmPct / 100);
+      w = static_cast<int32_t>(std::min<int64_t>(INT32_MAX, (int64_t(info.width) * h + info.height / 2) / info.height));
+    } else if (decl.imageWidthEmPct > 0) {
+      w = std::max<int32_t>(1, em * decl.imageWidthEmPct / 100);
+      h = static_cast<int32_t>(std::min<int64_t>(INT32_MAX, (int64_t(info.height) * w + info.width / 2) / info.width));
+    }
+    const bool inFlow = decl.displayBlock != 1 &&
+        (decl.displayBlock == 0 || decl.imageHeightEmPct > 0 || decl.imageWidthEmPct > 0 ||
+         (info.width <= 128 && info.height <= 128));
     if (w > contentW) {
-      h = h * contentW / w;
+      h = int64_t(h) * contentW / w;
       w = contentW;
     }
-    if (h > contentH) {
-      w = w * contentH / h;
-      h = contentH;
+    const int32_t maxHeight = inFlow ? std::max<int32_t>(1, contentH -
+        (lineHeightFor(paragraphSizePx()) - params_.font->ascent(paragraphSizePx()))) : contentH;
+    if (h > maxHeight) {
+      w = int64_t(w) * maxHeight / h;
+      h = maxHeight;
     }
     if (w < 1) w = 1;
     if (h < 1) h = 1;
 
+    if (inFlow && appendImage(resolved, w, h)) {
+      scratch_.release(marked);
+      return;
+    }
+    flushParagraph();
+    if (!stopParse) placeBlockImage(resolved, w, h, contentW);
+    scratch_.release(marked);
+  }
+
+  void placeBlockImage(const char* resolved, int32_t w, int32_t h, int32_t contentW) {
     const bool hasContent = runCount_ > 0 || imageCount_ > 0 || pageY_ > params_.marginTop;
     if ((pageY_ + h > params_.pageHeight - params_.marginBottom || imageCount_ >= kMaxImagesPerPage) &&
         hasContent) {
       emitPage();
-      if (stopParse) {
-        scratch_.release(marked);
-        return;
-      }
+      if (stopParse) return;
     }
 
     const char* hrefCopy = pageArena_.strdup(resolved);
-    scratch_.release(marked);
     if (hrefCopy == nullptr || imageCount_ >= kMaxImagesPerPage) {
       failed_ = hrefCopy == nullptr;
       return;
@@ -1189,6 +1249,11 @@ class LayoutEngine : public XmlHandler {
   uint32_t decodeShaped(uint32_t end, uint32_t& i, const Span& span) const {
     const uint32_t pos = i;
     uint32_t cp = decodeUtf8(parText_, end, i);
+    if (cp == 0xfffc) {
+      for (uint16_t n = 0; n < iconCount_; ++n) {
+        if (icons_[n].offset == pos) return kImageToken + n;
+      }
+    }
     uint8_t form = static_cast<uint8_t>(levels_[pos] >> kFormShift);
     if (form == kFormSkip) {
       // An alef whose lam sits outside this walk's bounds (pathological
@@ -1239,6 +1304,8 @@ class LayoutEngine : public XmlHandler {
 
   int32_t advanceFor(uint32_t cp, uint32_t prevCp, const Span& span,
                      uint8_t extraFlags = 0) const {
+    if (cp >= kImageToken) return icons_[cp - kImageToken].width;
+    if (prevCp >= kImageToken) prevCp = 0;
     if (cp == '\n' || cp == 0xAD) return 0;  // soft hyphen: invisible until a break uses it
     const uint16_t sizePx = spanSizePx(span);
     const uint8_t flags = static_cast<uint8_t>(span.flags | extraFlags);
@@ -1447,6 +1514,16 @@ class LayoutEngine : public XmlHandler {
       continued_ = false;
       return;
     }
+    if (iconCount_ == 1 && parLen_ == 3 && !continued_) {
+      const InlineImage& icon = icons_[0];
+      placeBlockImage(parText_ + icon.path, icon.width, icon.height,
+                      params_.pageWidth - params_.marginLeft - params_.marginRight);
+      parLen_ = spanCount_ = iconCount_ = 0;
+      pathStart_ = kParTextCap;
+      pendingSpace_ = false;
+      pendingMarginRootPct_ = 0;
+      return;
+    }
     const uint16_t sizePx = paragraphSizePx();
     // One line height for the whole paragraph, from the paragraph font size.
     // Inline spans render at their own size on this shared grid — larger
@@ -1462,7 +1539,18 @@ class LayoutEngine : public XmlHandler {
     uint32_t idx = 0;
     while (idx < lineCount_ && !failed_ && !stopParse) {
       const int32_t availPx = (params_.pageHeight - params_.marginBottom) - pageY_;
-      const uint32_t avail = availPx > 0 ? static_cast<uint32_t>(availPx / lineHeight) : 0;
+      uint32_t avail = availPx > 0 ? static_cast<uint32_t>(availPx / lineHeight) : 0;
+      if (iconCount_) {
+        int32_t height = 0;
+        uint16_t images = imageCount_;
+        avail = 0;
+        while (idx + avail < lineCount_) {
+          const auto& line = lines_[idx + avail];
+          height += imageLineHeight(line, sizePx, lineHeight, images);
+          if (height > availPx || images > kMaxImagesPerPage) break;
+          ++avail;
+        }
+      }
       const uint32_t remaining = lineCount_ - idx;
       const bool hasContent = runCount_ > 0 || pageY_ > params_.marginTop;
 
@@ -1485,7 +1573,9 @@ class LayoutEngine : public XmlHandler {
       }
 
       for (uint32_t l = 0; l < take && !failed_ && !stopParse; ++l) {
-        placeLine(lines_[idx + l], sizePx, lineHeight, idx + l == 0);
+        const auto& line = lines_[idx + l];
+        uint16_t images = 0;
+        placeLine(line, sizePx, imageLineHeight(line, sizePx, lineHeight, images), idx + l == 0);
       }
       idx += take;
       if (idx < lineCount_ && !stopParse) emitPage();
@@ -1493,7 +1583,9 @@ class LayoutEngine : public XmlHandler {
 
     advanceY(static_cast<int16_t>(static_cast<int32_t>(sizePx) * para_.spaceAfterPct *
                                   params_.paragraphSpacingPct / 10000));
-    parCharBase_ += countChars(parText_, parLen_);
+    parCharBase_ += textCharsBefore(parLen_);
+    iconCount_ = 0;
+    pathStart_ = kParTextCap;
     parLen_ = 0;
     spanCount_ = 0;
     pendingMarginRootPct_ = 0;
@@ -1515,13 +1607,26 @@ class LayoutEngine : public XmlHandler {
     uint8_t extraFlags;   // style added beyond the span's (focus-reading bold)
   };
 
+  int16_t imageLineHeight(const LineRec& line, uint16_t size, int16_t normal,
+                          uint16_t& images) const {
+    int32_t ascent = 0;
+    for (uint16_t i = 0; i < iconCount_; ++i) {
+      const auto& icon = icons_[i];
+      if (icon.offset >= line.start && icon.offset < line.end) {
+        ++images;
+        ascent = std::max<int32_t>(ascent, icon.height);
+      }
+    }
+    return ascent ? std::max<int32_t>(normal, ascent + normal - params_.font->ascent(size)) : normal;
+  }
+
   void placeLine(const LineRec& rec, uint16_t sizePx, int16_t lineHeight, bool firstLine) {
     if (rec.end == rec.start) {  // blank line (e.g. double <br/>)
       pageY_ += lineHeight;
       return;
     }
     if (runCount_ == 0) {
-      pageCharStart_ = parCharBase_ + countChars(parText_, rec.start);
+      pageCharStart_ = parCharBase_ + textCharsBefore(rec.start);
     }
 
     const int32_t baseMaxWidth =
@@ -1557,7 +1662,7 @@ class LayoutEngine : public XmlHandler {
     const int32_t perGap = justify ? leftover / static_cast<int32_t>(gaps) : 0;
     int32_t gapRemainder = justify ? leftover % static_cast<int32_t>(gaps) : 0;
 
-    int16_t baselineY = static_cast<int16_t>(pageY_ + params_.font->ascent(sizePx));
+    int16_t baselineY = static_cast<int16_t>(pageY_ + params_.font->ascent(sizePx) + lineHeight - lineHeightFor(sizePx));
 
     // --- collect segments in LOGICAL order -----------------------------------
     Seg segs[64];
@@ -1608,7 +1713,7 @@ class LayoutEngine : public XmlHandler {
                             isCjk(cp) &&
                             (hangulStretch || !(isHangul(linePrev) && isHangul(cp)));
         const bool mixGap = linePrev != 0 && crossesScripts(linePrev, cp);
-        if (span != segSpan || level != segLevel || extra != segExtra || cjkGap || mixGap ||
+        if (cp >= kImageToken || linePrev >= kImageToken || span != segSpan || level != segLevel || extra != segExtra || cjkGap || mixGap ||
             compGap) {
           close(charStart, cjkGap, false, mixGap, compGap);
           segStart = charStart;
@@ -1683,9 +1788,30 @@ class LayoutEngine : public XmlHandler {
       }
       const bool lastLogical = sg.end == rec.end;
       const bool addHyphen = lastLogical && (rec.flags & kLineHyphen) != 0 && !paraRtl_;
-      if (!emitSeg(sg, addHyphen, baselineY, x, sizePx)) return;
+      if (!emitMixedSegment(sg, addHyphen, baselineY, x, sizePx)) return;
     }
     pageY_ += lineHeight;
+  }
+
+  bool emitMixedSegment(Seg seg, bool hyphen, int16_t& baseline, int32_t& x, uint16_t size) {
+    const uint32_t end = seg.end;
+    for (uint16_t i = 0; i < iconCount_; ++i) {
+      const auto& icon = icons_[i];
+      if (icon.offset < seg.start || icon.offset >= end) continue;
+      seg.end = icon.offset;
+      if (seg.end > seg.start && !emitSeg(seg, false, baseline, x, size)) return false;
+      const char* href = pageArena_.strdup(parText_ + icon.path);
+      if (!href || imageCount_ >= kMaxImagesPerPage) {
+        failed_ = true;
+        return false;
+      }
+      images_[imageCount_++] = {href, static_cast<int16_t>(x),
+                                static_cast<int16_t>(baseline - icon.height), icon.width, icon.height};
+      x += icon.width;
+      seg.start = icon.offset + 3;
+    }
+    seg.end = end;
+    return seg.start == end || emitSeg(seg, hyphen, baseline, x, size);
   }
 
   // Emits one segment as a page run at x (advancing it). Splits pages when

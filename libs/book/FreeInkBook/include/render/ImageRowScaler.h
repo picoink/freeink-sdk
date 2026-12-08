@@ -41,6 +41,17 @@ struct RowScaler {
   // Feeds one completed source row; emits output rows as their source bands
   // complete.
   bool feedSourceRow(uint32_t srcY, const uint8_t* gray) {
+    // Replicate source samples when a CSS-sized icon is enlarged.
+    if (dstW >= srcW && dstH >= srcH) {
+      for (uint32_t x = 0; x < dstW; ++x) dstRow[x] = gray[x * srcW / dstW];
+      while (nextDst < dstH && nextDst * srcH / dstH == srcY) {
+        if (!rowFn(user, static_cast<uint16_t>(nextDst++), dstRow, dstW)) {
+          stopped = true;
+          return false;
+        }
+      }
+      return true;
+    }
     // Emit any output rows whose source band ended before this row.
     while (nextDst < dstH &&
            srcY >= static_cast<uint64_t>(nextDst + 1) * srcH / dstH) {

@@ -31,18 +31,25 @@ enum class TextAlign : uint8_t { Inherit = 0, Left, Right, Center, Justify };
 // One declaration block with per-property "set" sentinels so later rules
 // override only what they declare.
 struct CssDecl {
-  uint16_t sizePct = 0;        // 0 = unset; % of the parent font size
-  bool sizeRootRelative = false;  // true = % of reader root size, for rem
-  int8_t weightBold = -1;      // -1 unset, 0 normal, 1 bold
-  int8_t styleItalic = -1;     // -1 unset, 0 normal, 1 italic
-  TextAlign align = TextAlign::Inherit;
-  int16_t textIndentPct = -1;  // -1 unset; % of em
-  int16_t marginLeftPct = -1;   // -1 unset; % of em, applied as inline/block start margin
-  int16_t marginTopPct = -1;   // -1 unset; % of em
+  uint16_t sizePct = 0;
+  int16_t textIndentPct = -1;
+  int16_t marginLeftPct = -1;
+  int16_t marginTopPct = -1;
   int16_t marginBottomPct = -1;
-  int8_t displayNone = -1;     // -1 unset, 1 = display:none
-  int8_t underline = -1;       // -1 unset, 0 none, 1 underline
-  int8_t vertAlign = -1;       // -1 unset, 0 baseline, 1 super, 2 sub
+  int16_t imageHeightEmPct = -1;  // hundredths of the current font size
+  int16_t imageWidthEmPct = -1;
+  TextAlign align = TextAlign::Inherit;
+  bool sizeRootRelative = false;
+  // Keep the 512-rule stylesheet within the small profile's fixed arena.
+  // Signed two-bit values encode unset (-1), false (0) and true (1).
+  int8_t weightBold : 2;
+  int8_t styleItalic : 2;
+  int8_t displayBlock : 2;
+  int8_t displayNone : 2;
+  int8_t underline : 2;
+  int8_t vertAlign : 3;  // baseline, super or sub
+  CssDecl() : weightBold(-1), styleItalic(-1), displayBlock(-1), displayNone(-1),
+              underline(-1), vertAlign(-1) {}
 
   // Applies every property `over` declares on top of this one.
   void applyOver(const CssDecl& over);

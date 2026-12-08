@@ -195,8 +195,8 @@ BookStatus renderJpeg(BookSource& source, const ZipEntry& entry, const PageImage
 
   state.scaler.srcW = srcW;
   state.scaler.srcH = srcH;
-  state.scaler.dstW = image.width < srcW ? image.width : srcW;
-  state.scaler.dstH = image.height < srcH ? image.height : srcH;
+  state.scaler.dstW = image.width;
+  state.scaler.dstH = image.height;
   state.scaler.rowFn = rowFn;
   state.scaler.user = user;
   state.bandW = srcW;

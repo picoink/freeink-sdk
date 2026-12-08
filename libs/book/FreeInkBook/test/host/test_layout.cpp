@@ -1277,6 +1277,43 @@ struct GrayCapture {
   }
 };
 
+void testInlineImages() {
+  OpenedBook opened;
+  CHECK(opened.open("minimal.epub"));
+  const auto* entry = opened.book.zip().find("OEBPS/text/inline-icons.xhtml");
+  CHECK(entry != nullptr);
+  if (!entry) return;
+  FakeFont font;
+  for (const uint16_t size : {12, 30, 60}) {
+    struct Geometry : PageSink {
+      PageImage icons[4]{};
+      PageTextRun letters[6]{};
+      unsigned count = 0;
+      bool onPage(const Page& page) override {
+        for (unsigned i = 0; i < page.imageCount && count < 4; ++i) icons[count++] = page.images[i];
+        for (unsigned i = 0; i < page.runCount; ++i) {
+          const auto& run = page.runs[i];
+          if (run.len == 1 && run.text[0] >= 'A' && run.text[0] <= 'F') letters[run.text[0] - 'A'] = run;
+        }
+        return true;
+      }
+    } sink;
+    auto params = stickyParams(font);
+    params.baseSizePx = size;
+    CHECK(ChapterLayout::layout(opened.source, opened.book.zip(), *entry, entry->name,
+                                params, opened.scratch, sink) == BookStatus::Ok);
+    CHECK_EQ(sink.count, 4u);
+    CHECK_EQ(sink.icons[0].height, size);
+    CHECK_EQ(sink.icons[0].x, sink.letters[0].x + size / 2);
+    CHECK_EQ(sink.icons[0].y + size, sink.letters[0].baselineY);
+    CHECK_EQ(sink.letters[0].baselineY, sink.letters[1].baselineY);
+    CHECK_EQ(sink.letters[1].x, sink.icons[0].x + sink.icons[0].width);
+    CHECK_EQ(sink.icons[2].x, sink.icons[1].x + sink.icons[1].width);
+    CHECK_EQ(sink.icons[3].width, 64);
+    CHECK_EQ(sink.icons[3].x, (params.pageWidth - 64) / 2);
+  }
+}
+
 void testImages() {
   OpenedBook opened;
   CHECK(opened.open("minimal.epub"));
@@ -2042,6 +2079,7 @@ int main(int argc, char** argv) {
   testHyphenation(hyphenator);
   testKerningAffectsMeasurement();
   testWidowOrphan();
+  testInlineImages();
   testImages();
   testProgressiveJpeg();
   testImagePrescanMemory();
