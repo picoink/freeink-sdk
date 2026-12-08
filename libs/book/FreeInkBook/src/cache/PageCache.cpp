@@ -134,7 +134,7 @@ bool PageCacheWriter::begin(CacheStorage& storage, const char* name, uint32_t ge
   header[2] = 'B';
   header[3] = 'P';
   putU16(header + 4, kFormatVersion);
-  putU16(header + 6, 0);
+  putU16(header + 6, kMaxAnchors);
   putU32(header + 8, generationHash);
   return writeRaw(header, sizeof(header));
 }
@@ -393,6 +393,7 @@ BookStatus PageCacheReader::open(CacheStorage& storage, const char* name, uint32
   // Own a copy: readPage() runs long after open(), and a borrowed stack
   // buffer dangling here reads the wrong file (structurally-valid index,
   // garbage blobs → Stale on every page).
+  completeAnchorIndex_ = false;
   name_ = arena.strdup(name);
   pageCount_ = 0;
   if (name_ == nullptr) return BookStatus::OutOfMemory;
@@ -467,6 +468,8 @@ BookStatus PageCacheReader::open(CacheStorage& storage, const char* name, uint32
     anchorHashes_[a] = getU32(rec);
     anchorChars_[a] = getU32(rec + 4);
   }
+  const uint16_t capacity = getU16(header + 6);
+  completeAnchorIndex_ = !isPartial_ && anchorCount < capacity;
   anchorCount_ = anchorCount;
   pageCount_ = pageCount;
   return BookStatus::Ok;

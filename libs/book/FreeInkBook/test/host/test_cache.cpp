@@ -5,6 +5,7 @@
 
 #include <FreeInkBook.h>
 #include <cache/PageCache.h>
+#include <initializer_list>
 #include <layout/ChapterLayout.h>
 
 #include <cstdio>
@@ -114,11 +115,12 @@ class HostCacheStorage : public CacheStorage {
     return static_cast<int32_t>(n);
   }
 
- private:
   const char* path(const char* name) {
     std::snprintf(pathBuf_, sizeof(pathBuf_), "%s/%s", dir_, name);
     return pathBuf_;
   }
+
+ private:
   const char* dir_;
   char pathBuf_[1024];
   char writePath_[1024];
@@ -429,6 +431,7 @@ void testPartialCacheAndMidBuildRead(HostCacheStorage& cache) {
   CHECK_EQ(static_cast<int>(reader.open(cache, name, hash, cacheArena)),
            static_cast<int>(BookStatus::Ok));
   CHECK(reader.isPartial());
+  CHECK(!reader.hasCompleteAnchorIndex());
   CHECK_EQ(reader.pageCount(), watermark);
   CHECK_EQ(reader.buildBytesConsumed(), 1000u);
   CHECK_EQ(reader.buildBytesTotal(), 4000u);
@@ -449,6 +452,40 @@ void testPartialCacheAndMidBuildRead(HostCacheStorage& cache) {
   cache.remove(name);
 }
 
+void testAnchorCoverage(HostCacheStorage& cache) {
+  constexpr const char* name = "anchor-coverage.fibp";
+  constexpr uint32_t generation = 42;
+  for (uint32_t count : {1u, 1200u}) {
+    Arena arena(scratchBuf, sizeof(scratchBuf));
+    PageCacheWriter writer;
+    CHECK(writer.begin(cache, name, generation, arena));
+    for (uint32_t i = 0; i < count; ++i) writer.onAnchor(i, i + 10);
+    CHECK(writer.finish());
+    PageCacheReader reader;
+    Arena index(cacheBuf, sizeof(cacheBuf));
+    CHECK(reader.open(cache, name, generation, index) == BookStatus::Ok);
+    CHECK(reader.hasCompleteAnchorIndex() == (count == 1));
+    uint32_t ch;
+    CHECK(reader.charForAnchor(0, &ch) && ch == 10);
+    CHECK(!reader.charForAnchor(count, &ch));
+
+    // Existing v3 caches have zeroes in the reserved capacity field.
+    FILE* file = std::fopen(cache.path(name), "r+b");
+    CHECK(file != nullptr);
+    if (file) {
+      uint8_t legacy[2]{};
+      std::fseek(file, 6, SEEK_SET);
+      std::fwrite(legacy, 1, sizeof(legacy), file);
+      std::fclose(file);
+      index.reset();
+      CHECK(reader.open(cache, name, generation, index) == BookStatus::Ok);
+      CHECK(!reader.hasCompleteAnchorIndex());
+      CHECK(reader.charForAnchor(0, &ch) && ch == 10);
+    }
+  }
+  cache.remove(name);
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) {
     std::printf("usage: %s <fixtures-build-dir> <cache-dir>\n", argv[0]);
@@ -460,6 +497,7 @@ int main(int argc, char** argv) {
   testRoundtripAndStaleness(cache);
   testPositionMigration(cache);
   testPartialCacheAndMidBuildRead(cache);
+  testAnchorCoverage(cache);
 
   std::printf("%d checks, %d failed\n", checksRun, checksFailed);
   return checksFailed == 0 ? 0 : 1;

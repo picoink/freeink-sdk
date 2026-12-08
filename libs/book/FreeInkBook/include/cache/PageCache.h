@@ -12,7 +12,7 @@
 // exactly.
 //
 // File format (little-endian, all fields packed):
-//   header : 'F''I''B''P' u16 version u16 reserved u32 generationHash
+//   header : 'F''I''B''P' u16 version u16 anchorCapacity u32 generationHash
 //   blobs  : per page — u32 charStart, u16 runCount, u16 reserved, then runs
 //            {i16 x, i16 baselineY, u16 sizePx, u8 flags, u8 reserved,
 //             u16 textLen, bytes}
@@ -157,9 +157,13 @@ class PageCacheReader {
   // Total extracted characters in the chapter (percentage denominator).
   uint32_t totalChars() const { return totalChars_; }
 
+  // Only a complete index can prove that a missed anchor is absent. Legacy
+  // files did not record whether the writer could index every anchor.
+  bool hasCompleteAnchorIndex() const { return completeAnchorIndex_; }
+
   // Resolves an id="" anchor (FNV hash via ZipCatalog::hashPath) to its
   // chapter character offset — link/footnote jumps: charForAnchor →
-  // pageForChar. False when the chapter has no such id.
+  // pageForChar. False when the index has no such id.
   bool charForAnchor(uint32_t idHash, uint32_t* charOut) const;
 
   // Decodes one page. Run records and text are allocated from `scratch`;
@@ -181,6 +185,7 @@ class PageCacheReader {
   uint32_t buildBytesConsumed_ = 0;
   uint32_t buildBytesTotal_ = 0;
   bool isPartial_ = false;
+  bool completeAnchorIndex_ = false;
 };
 
 }  // namespace book
