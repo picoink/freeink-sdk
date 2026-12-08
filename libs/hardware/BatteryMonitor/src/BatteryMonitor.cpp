@@ -8,6 +8,7 @@
 #include <BoardConfig.h>
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <Cx25601n.h>
+#include <driver/usb_serial_jtag.h>
 #include "MetalioBatteryDisplay.h"
 #endif
 #include <I2cBusLock.h>
@@ -887,14 +888,24 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
     status.charging = status.chargingKnown && takingCharge && !full;
 
     freeink::Cx25601n::Status charger;
-    if (freeink::Cx25601n::readStatus(charger) && charger.externalPowerKnown()) {
+    static bool inputPreviouslyPresent = false;
+    const bool chargerKnown = freeink::Cx25601n::readStatus(charger);
+    if (chargerKnown && charger.externalPowerKnown()) {
       status.externalPowerKnown = true;
       status.externalPower = charger.externalPower();
-    } else if (takingCharge) {
-      // With DP/DM disabled the input classification may be zero even on USB.
-      status.externalPowerKnown = true;
-      status.externalPower = true;
+    } else {
+      // DP/DM classification may stay zero. USB host traffic independently
+      // confirms a cable, including a fresh boot with no battery current.
+      const bool usbHost = usb_serial_jtag_is_connected();
+      // A charge-only supply can pause at any percentage. Preserve an observed
+      // input across valid near-zero samples until discharge or a read failure.
+      const bool quietCell = status.currentKnown && status.millivoltsKnown &&
+                             status.currentMilliamps >= -MetalioBatteryDisplay::currentDeadbandMa &&
+                             status.currentMilliamps <= MetalioBatteryDisplay::currentDeadbandMa;
+      status.externalPower = takingCharge || usbHost || (inputPreviouslyPresent && chargerKnown && quietCell);
+      status.externalPowerKnown = status.externalPower;
     }
+    inputPreviouslyPresent = status.externalPower;
     status.fullInferred = full && status.externalPower;
 #else
     uint16_t soc = 0;

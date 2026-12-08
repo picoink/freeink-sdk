@@ -1,6 +1,7 @@
 #include <BatteryMonitor.h>
 #include <BoardConfig.h>
 #include <Cx25601n.h>
+#include <driver/usb_serial_jtag.h>
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -67,8 +68,12 @@ static void checkBatteryReadings() {
     assert(s.chargingKnown && s.charging == (current > 5));
     assert(s.externalPowerKnown && s.externalPower);
   }
+  s = sample(0, 3702, 0);  // Charge-only adapter pauses below full.
+  assert(s.chargingKnown && !s.charging && s.externalPowerKnown && s.externalPower);
+  s = sample(-150, 3702, 0);  // Unplugging starts net discharge.
+  assert(!s.externalPower);
   s = sample(0, 3702, 0);
-  assert(s.chargingKnown && !s.charging && !s.externalPowerKnown);
+  assert(!s.externalPowerKnown);
   s = sample(-150, 3702, 7);
   assert(s.externalPowerKnown && !s.externalPower && !s.charging);
   failPhase = true;
@@ -112,6 +117,18 @@ static void checkBatteryReadings() {
   hostMillis += 2000;
   s = sample(80, 4300, 0);
   assert(s.percentage == 100 && !s.charging && s.chargingKnown && s.fullInferred);
+  s = sample(0, 4300, 0);  // Adapter no longer classified after charge terminates.
+  assert(!s.charging && s.externalPowerKnown && s.externalPower && s.fullInferred);
+  s = sample(-150, 4300, 0);
+  assert(!s.charging && !s.externalPower && !s.fullInferred);
+  s = sample(0, 4300, 0);
+  assert(!s.externalPowerKnown);  // A quiet gauge cannot establish a new connection.
+  hostUsbConnected = true;
+  s = sample(0, 4300, 0);
+  assert(!s.charging && s.externalPower && s.fullInferred);
+  s = sample(0, 4300, 7);
+  assert(s.externalPowerKnown && !s.externalPower);  // Sourcing VBUS in OTG.
+  hostUsbConnected = false;
   s = sample(80, 4280, 0);
   assert(s.percentage == 100 && !s.charging && s.fullInferred);
   s = sample(80, 4279, 0);
