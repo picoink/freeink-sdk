@@ -189,8 +189,11 @@ int FsFile::read(void* data, size_t n) {
 size_t FsFile::write(const void* data, size_t n) {
   HostScope scope;
   if (!*this || impl_->fd < 0 || impl_->volume->failed("_write")) return 0;
-  if (impl_->volume->failed("_full")) { errno=ENOSPC; return 0; }
-  if (impl_->volume->failed("_short_write") && n) n/=2;
+  if (impl_->volume->failed("_full")) {
+    errno = ENOSPC;
+    return 0;
+  }
+  if (impl_->volume->failed("_short_write") && n) --n;
   const auto put = ::write(impl_->fd, data, n);
   impl_->volume->cost(put > 0 ? put : 0);
   return put > 0 ? size_t(put) : 0;

@@ -78,6 +78,17 @@ class BookCatalog {
   // scan buffer only (~2 KB, released before returning).
   BookStatus open(BookSource& source, CacheStorage& cache, Arena& bookArena, Arena& scratch);
 
+  enum ResourceKind : uint16_t { Other, Text, Image, Font };
+  struct SourceEntry {
+    uint32_t header, compressed, expanded;
+    uint16_t method, kind;
+  };
+  size_t sourceCount() const { return entryCount_; }
+  uint32_t fingerprint() const { return fingerprint_; }
+  bool sourceEntries(size_t first, SourceEntry* out, size_t count) const;
+  uint32_t spineHeader(size_t i) const {
+    return i < spineCount_ ? spineRecs_[i].localHeaderOffset : UINT32_MAX;
+  }
   bool isOpen() const { return cache_ != nullptr; }
 
   const BookMetadata& metadata() const { return metadata_; }
@@ -177,6 +188,7 @@ class BookCatalog {
   const HashRec* hashRecs_ = nullptr;
   ZipEntry* cssEntries_ = nullptr;
   CssStylesheet sheet_;  // rules resident in the book arena (empty when none)
+  uint32_t fingerprint_ = 0;
   uint32_t spineCount_ = 0;
   uint32_t tocCount_ = 0;
   uint32_t entryCount_ = 0;

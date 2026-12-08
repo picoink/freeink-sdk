@@ -50,6 +50,7 @@ struct EntryStream {
 
 BookStatus probeImage(BookSource& source, const ZipEntry& entry, Arena& scratch,
                       ImageInfo* out) {
+  if (source.imageDimensions(entry.localHeaderOffset, *out)) return BookStatus::Ok;
   *out = ImageInfo{};
   const size_t marked = scratch.mark();
   ZipEntryReader reader;
@@ -77,6 +78,7 @@ BookStatus probeImage(BookSource& source, const ZipEntry& entry, Arena& scratch,
       out->width = static_cast<uint16_t>(w);
       out->height = static_cast<uint16_t>(h);
     }
+    if (out->width && out->height) source.rememberDimensions(entry.localHeaderOffset, *out);
     scratch.release(marked);
     return BookStatus::Ok;
   }
@@ -134,6 +136,7 @@ BookStatus probeImage(BookSource& source, const ZipEntry& entry, Arena& scratch,
     }
   }
 
+  if (out->width && out->height) source.rememberDimensions(entry.localHeaderOffset, *out);
   scratch.release(marked);
   return BookStatus::Ok;
 }
