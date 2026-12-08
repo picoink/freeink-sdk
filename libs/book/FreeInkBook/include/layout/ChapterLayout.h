@@ -133,6 +133,12 @@ class ChapterLayout {
                            PageSink& sink, uint32_t* pageCountOut = nullptr,
                            uint32_t* totalCharsOut = nullptr, Arena* parseScratch = nullptr);
 
+  // Visits resolved image references without decoding image data. The caller
+  // can deduplicate these hashes using its existing resource index.
+  static BookStatus visitImageReferences(BookSource& source, const ZipEntry& chapter,
+                                         const char* href, Arena& scratch,
+                                         void (*visit)(void*, uint32_t), void* context);
+
   // Plain-text (.txt) layout: the whole file is one chapter, paragraphs
   // split on blank lines, single newlines flow as spaces. Justification,
   // hyphenation, caching, and character anchors all apply identically —

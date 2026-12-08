@@ -647,47 +647,44 @@ bool entryMentionsImages(BookSource& source, const ZipEntry& entry, Arena& scrat
 // First pass over an image-bearing chapter: collect each unique <img>/<image>
 // target (resolved to its container path) into the caller's table so the
 // dimension probes can run after this parse stream closes.
-class ImageCollector : public XmlHandler {
+class ImageReferences : public XmlHandler {
  public:
-  ImageCollector(const char* chapterHref, Arena& scratch, ProbedImage* table, uint16_t cap)
-      : scratch_(scratch), table_(table), cap_(cap) {
-    if (!dirName(chapterHref != nullptr ? chapterHref : "", chapterDir_, sizeof(chapterDir_))) {
-      chapterDir_[0] = '\0';
-    }
+  ImageReferences(const char* href, Arena& scratch) : scratch_(scratch) {
+    if (!dirName(href ? href : "", chapterDir_, sizeof(chapterDir_))) chapterDir_[0] = 0;
   }
-
   void onStartElement(const char* name, const char** atts) override {
     const char* local = localName(name);
-    if (strcmp(local, "img") != 0 && strcmp(local, "image") != 0) return;
+    if (strcmp(local, "img") && strcmp(local, "image")) return;
     const char* src = attrLocal(atts, "src");
-    if (src == nullptr) src = attrLocal(atts, "href");  // SVG xlink:href
-    if (src == nullptr) return;
+    if (!src) src = attrLocal(atts, "href");
+    if (!src) return;
     const size_t marked = scratch_.mark();
     const char* resolved = resolveHref(scratch_, chapterDir_, src, nullptr);
-    if (resolved != nullptr) {
-      const uint32_t hash = ZipCatalog::hashPath(resolved);
-      bool known = false;
-      for (uint16_t i = 0; i < count_ && !known; ++i) {
-        known = table_[i].hrefHash == hash;
-      }
-      // stopParse only takes effect between parse chunks; more <img> still arrive.
-      if (!known && count_ < cap_) {
-        table_[count_].hrefHash = hash;
-        table_[count_].info = ImageInfo{};
-        if (++count_ >= cap_) stopParse = true;  // rest fall back to inline probes
-      }
-    }
+    if (resolved) onImage(ZipCatalog::hashPath(resolved));
     scratch_.release(marked);
   }
 
+ private:
+  virtual void onImage(uint32_t hash) = 0;
+  Arena& scratch_;
+  char chapterDir_[512];
+};
+
+class ImageCollector : public ImageReferences {
+ public:
+  ImageCollector(const char* href, Arena& scratch, ProbedImage* table, uint16_t cap)
+      : ImageReferences(href, scratch), table_(table), cap_(cap) {}
   uint16_t count() const { return count_; }
 
  private:
-  Arena& scratch_;
+  void onImage(uint32_t hash) override {
+    for (uint16_t i = 0; i < count_; ++i) if (table_[i].hrefHash == hash) return;
+    if (count_ < cap_) table_[count_++] = {hash, {}};
+    if (count_ == cap_) stopParse = true;
+  }
   ProbedImage* table_;
   uint16_t cap_;
   uint16_t count_ = 0;
-  char chapterDir_[512];
 };
 
 class LayoutEngine : public XmlHandler {
@@ -2028,6 +2025,21 @@ void prescanImages(BookSource& bookSource, const ZipCatalog* zip, BookSource& ch
 }
 
 }  // namespace
+
+BookStatus ChapterLayout::visitImageReferences(BookSource& source, const ZipEntry& chapter,
+                                             const char* href, Arena& scratch,
+                                             void (*visit)(void*, uint32_t), void* context) {
+  class Visitor final : public ImageReferences {
+   public:
+    Visitor(const char* href, Arena& scratch, decltype(visit) fn, void* ctx)
+        : ImageReferences(href, scratch), callback(fn), context(ctx) {}
+   private:
+    void onImage(uint32_t hash) override { callback(context, hash); }
+    decltype(visit) callback;
+    void* context;
+  } visitor(href, scratch, visit, context);
+  return XmlSax::parseEntry(source, chapter, scratch, visitor, true);
+}
 
 // --- ChapterLayoutSession ----------------------------------------------------
 

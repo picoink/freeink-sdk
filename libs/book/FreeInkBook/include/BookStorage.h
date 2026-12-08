@@ -27,6 +27,8 @@ class BookSource {
   virtual ~BookSource() = default;
   virtual int32_t readAt(uint64_t offset, void* dst, uint32_t len) = 0;
   virtual uint64_t size() const = 0;
+  // Let optional multi-entry preloads yield to display I/O and cancellation.
+  virtual bool continuePreload() const { return true; }
   virtual bool imageDimensions(uint32_t, ImageInfo&) const { return false; }
   virtual void rememberDimensions(uint32_t, const ImageInfo&) {}
 
