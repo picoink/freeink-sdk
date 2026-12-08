@@ -28,6 +28,17 @@ namespace book {
 
 enum class TextAlign : uint8_t { Inherit = 0, Left, Right, Center, Justify };
 
+// Compact because every stylesheet keeps a fixed array of rules in the book arena.
+struct ImageLength {
+  enum Unit : uint16_t { Unset, Auto, Pixels, Em, RootEm };
+  uint16_t amount : 13;
+  Unit unit : 3;
+  ImageLength() : amount(0), unit(Unset) {}
+  ImageLength(Unit u, uint16_t n) : amount(n), unit(u) {}
+  static ImageLength parse(const char* value, uint32_t len);
+  int32_t pixels(int32_t em, int32_t rootEm) const;
+};
+
 // One declaration block with per-property "set" sentinels so later rules
 // override only what they declare.
 struct CssDecl {
@@ -36,8 +47,8 @@ struct CssDecl {
   int16_t marginLeftPct = -1;
   int16_t marginTopPct = -1;
   int16_t marginBottomPct = -1;
-  int16_t imageHeightEmPct = -1;  // hundredths of the current font size
-  int16_t imageWidthEmPct = -1;
+  ImageLength imageHeight;
+  ImageLength imageWidth;
   TextAlign align = TextAlign::Inherit;
   bool sizeRootRelative = false;
   // Keep the 512-rule stylesheet within the small profile's fixed arena.

@@ -178,12 +178,11 @@ void applyDeclaration(CssDecl* decl, const char* prop, uint32_t propLen, const c
       if (bottom >= 0) decl->marginBottomPct = static_cast<int16_t>(bottom > 1000 ? 1000 : bottom);
       if (left >= 0) decl->marginLeftPct = static_cast<int16_t>(left > 1000 ? 1000 : left);
     }
-  } else if ((propIs("height") || propIs("width")) && valueLen > 2 &&
-             !strncmp(value + valueLen - 2, "em", 2) && value[valueLen - 3] != 'r') {
-    const auto pct = lengthToPct(value, valueLen);
-    if (pct > 0 && pct <= 10000) {
-      if (propIs("height")) decl->imageHeightEmPct = pct;
-      else decl->imageWidthEmPct = pct;
+  } else if (propIs("height") || propIs("width")) {
+    const auto length = ImageLength::parse(value, valueLen);
+    if (length.unit != ImageLength::Unset) {
+      if (propIs("height")) decl->imageHeight = length;
+      else decl->imageWidth = length;
     }
   } else if (propIs("display")) {
     if (valueIs("block") || valueIs("inline") || valueIs("inline-block")) {
@@ -246,6 +245,40 @@ bool parseSimpleSelector(const char* sel, uint32_t len, uint32_t* elemHash,
 
 }  // namespace
 
+ImageLength ImageLength::parse(const char* text, uint32_t len) {
+  if (len == 4 && !strncmp(text, "auto", 4)) return {Auto, 0};
+  if (!len || len > 16) return {};
+  uint32_t i = 0, whole = 0, fraction = 0;
+  while (i < len && text[i] >= '0' && text[i] <= '9') {
+    whole = whole * 10 + text[i++] - '0';
+    if (whole > 8191) return {};
+  }
+  bool digits = i > 0;
+  if (i < len && text[i] == '.') {
+    ++i;
+    uint32_t scale = 10;
+    while (i < len && text[i] >= '0' && text[i] <= '9') {
+      fraction += (text[i++] - '0') * scale;
+      scale /= 10;
+      digits = true;
+    }
+  }
+  if (!digits) return {};
+  const auto unit = text + i;
+  const auto n = len - i;
+  if (!n || (n == 2 && !strncmp(unit, "px", 2))) return {Pixels, static_cast<uint16_t>(whole)};
+  const auto hundredths = whole * 100 + fraction;
+  if (hundredths > 8191) return {};
+  if (n == 2 && !strncmp(unit, "em", 2)) return {Em, static_cast<uint16_t>(hundredths)};
+  if (n == 3 && !strncmp(unit, "rem", 3)) return {RootEm, static_cast<uint16_t>(hundredths)};
+  return {};
+}
+
+int32_t ImageLength::pixels(int32_t em, int32_t rootEm) const {
+  if (unit == Em || unit == RootEm) return ((unit == Em ? em : rootEm) * amount + 50) / 100;
+  return unit == Pixels ? amount : -1;
+}
+
 void CssDecl::applyOver(const CssDecl& over) {
   if (over.sizePct != 0) {
     sizePct = over.sizePct;
@@ -258,8 +291,8 @@ void CssDecl::applyOver(const CssDecl& over) {
   if (over.marginLeftPct >= 0) marginLeftPct = over.marginLeftPct;
   if (over.marginTopPct >= 0) marginTopPct = over.marginTopPct;
   if (over.marginBottomPct >= 0) marginBottomPct = over.marginBottomPct;
-  if (over.imageHeightEmPct >= 0) imageHeightEmPct = over.imageHeightEmPct;
-  if (over.imageWidthEmPct >= 0) imageWidthEmPct = over.imageWidthEmPct;
+  if (over.imageHeight.unit != ImageLength::Unset) imageHeight = over.imageHeight;
+  if (over.imageWidth.unit != ImageLength::Unset) imageWidth = over.imageWidth;
   if (over.displayBlock >= 0) displayBlock = over.displayBlock;
   if (over.displayNone >= 0) displayNone = over.displayNone;
   if (over.underline >= 0) underline = over.underline;

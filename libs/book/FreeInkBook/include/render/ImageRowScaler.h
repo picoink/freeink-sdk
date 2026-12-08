@@ -43,7 +43,11 @@ struct RowScaler {
   bool feedSourceRow(uint32_t srcY, const uint8_t* gray) {
     // Replicate source samples when a CSS-sized icon is enlarged.
     if (dstW >= srcW && dstH >= srcH) {
-      for (uint32_t x = 0; x < dstW; ++x) dstRow[x] = gray[x * srcW / dstW];
+      if (dstW == srcW) {
+        memcpy(dstRow, gray, dstW);
+      } else {
+        for (uint32_t x = 0; x < dstW; ++x) dstRow[x] = gray[x * srcW / dstW];
+      }
       while (nextDst < dstH && nextDst * srcH / dstH == srcY) {
         if (!rowFn(user, static_cast<uint16_t>(nextDst++), dstRow, dstW)) {
           stopped = true;

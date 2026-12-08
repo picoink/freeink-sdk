@@ -831,7 +831,7 @@ class LayoutEngine : public XmlHandler {
       const char* src = attrLocal(atts, "src");
       if (src == nullptr) src = attrLocal(atts, "href");  // SVG xlink:href
       if (src != nullptr && !stack_[stackTop_].displayNone) {
-        placeImage(src, decl);
+        placeImage(src, decl, atts);
       }
     } else {
       noteStyleChange();  // inline element may have changed flags/size
@@ -1154,7 +1154,7 @@ class LayoutEngine : public XmlHandler {
 
   // --- images ----------------------------------------------------------------
 
-  void placeImage(const char* src, const CssDecl& decl) {
+  void placeImage(const char* src, const CssDecl& decl, const char** atts) {
     const size_t marked = scratch_.mark();
     const char* resolved =
         zip_ != nullptr ? resolveHref(scratch_, chapterDir_, src, nullptr) : nullptr;
@@ -1185,16 +1185,29 @@ class LayoutEngine : public XmlHandler {
     int32_t w = info.width;
     int32_t h = info.height;
     const int32_t em = sizePxForPct(currentSizePct());
-    if (decl.imageHeightEmPct > 0) {
-      h = std::max<int32_t>(1, em * decl.imageHeightEmPct / 100);
-      w = static_cast<int32_t>(std::min<int64_t>(INT32_MAX, (int64_t(info.width) * h + info.height / 2) / info.height));
-    } else if (decl.imageWidthEmPct > 0) {
-      w = std::max<int32_t>(1, em * decl.imageWidthEmPct / 100);
-      h = static_cast<int32_t>(std::min<int64_t>(INT32_MAX, (int64_t(info.height) * w + info.width / 2) / info.width));
+    auto pixels = [&](ImageLength length, const char* attr) {
+      if (length.unit == ImageLength::Unset) {
+        const char* raw = attrLocal(atts, attr);
+        if (raw) length = ImageLength::parse(raw, strlen(raw));
+      }
+      return length.pixels(em, params_.baseSizePx);
+    };
+    const int32_t height = pixels(decl.imageHeight, "height");
+    const int32_t width = pixels(decl.imageWidth, "width");
+    if (height == 0 || width == 0) {
+      scratch_.release(marked);
+      return;
+    }
+    if (height > 0) {
+      h = height;
+      w = static_cast<int32_t>((int64_t(info.width) * h + info.height / 2) / info.height);
+    }
+    if (width > 0 && (height < 0 || w > width)) {
+      w = width;
+      h = static_cast<int32_t>((int64_t(info.height) * w + info.width / 2) / info.width);
     }
     const bool inFlow = decl.displayBlock != 1 &&
-        (decl.displayBlock == 0 || decl.imageHeightEmPct > 0 || decl.imageWidthEmPct > 0 ||
-         (info.width <= 128 && info.height <= 128));
+        (decl.displayBlock == 0 || height > 0 || width > 0 || (info.width <= 128 && info.height <= 128));
     if (w > contentW) {
       h = int64_t(h) * contentW / w;
       w = contentW;
@@ -1625,7 +1638,7 @@ class LayoutEngine : public XmlHandler {
       pageY_ += lineHeight;
       return;
     }
-    if (runCount_ == 0) {
+    if (runCount_ == 0 && imageCount_ == 0) {
       pageCharStart_ = parCharBase_ + textCharsBefore(rec.start);
     }
 

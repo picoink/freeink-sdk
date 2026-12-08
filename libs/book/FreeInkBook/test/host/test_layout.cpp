@@ -1284,25 +1284,37 @@ void testInlineImages() {
   CHECK(entry != nullptr);
   if (!entry) return;
   FakeFont font;
-  for (const uint16_t size : {12, 30, 60}) {
-    struct Geometry : PageSink {
-      PageImage icons[4]{};
-      PageTextRun letters[6]{};
-      unsigned count = 0;
-      bool onPage(const Page& page) override {
-        for (unsigned i = 0; i < page.imageCount && count < 4; ++i) icons[count++] = page.images[i];
-        for (unsigned i = 0; i < page.runCount; ++i) {
-          const auto& run = page.runs[i];
-          if (run.len == 1 && run.text[0] >= 'A' && run.text[0] <= 'F') letters[run.text[0] - 'A'] = run;
-        }
-        return true;
+  struct Geometry : PageSink {
+    PageImage icons[6]{};
+    PageTextRun letters[10]{};
+    uint32_t firstIconPage = 0, firstTextPage = 0, followingTextPage = 0;
+    unsigned count = 0;
+    bool onPage(const Page& page) override {
+      for (unsigned i = 0; i < page.imageCount && count < 6; ++i) {
+        if (!count) firstIconPage = page.pageIndex;
+        icons[count++] = page.images[i];
       }
-    } sink;
+      for (unsigned i = 0; i < page.runCount; ++i) {
+        const auto& run = page.runs[i];
+        if (run.len != 1 || run.text[0] < 'A' || run.text[0] > 'J') continue;
+        letters[run.text[0] - 'A'] = run;
+        if (run.text[0] == 'A') firstTextPage = page.pageIndex;
+        if (run.text[0] == 'B') followingTextPage = page.pageIndex;
+      }
+      return true;
+    }
+  };
+  for (const uint16_t size : {12, 30, 60}) {
+    Geometry sink;
     auto params = stickyParams(font);
     params.baseSizePx = size;
     CHECK(ChapterLayout::layout(opened.source, opened.book.zip(), *entry, entry->name,
                                 params, opened.scratch, sink) == BookStatus::Ok);
-    CHECK_EQ(sink.count, 4u);
+    CHECK_EQ(sink.count, 6u);
+    CHECK_EQ(sink.icons[4].height, 18);
+    CHECK_EQ(sink.letters[7].x, sink.icons[4].x + sink.icons[4].width);
+    CHECK_EQ(sink.icons[5].width, 32);
+    CHECK_EQ(sink.letters[9].x, sink.icons[5].x + 32);
     CHECK_EQ(sink.icons[0].height, size);
     CHECK_EQ(sink.icons[0].x, sink.letters[0].x + size / 2);
     CHECK_EQ(sink.icons[0].y + size, sink.letters[0].baselineY);
@@ -1312,6 +1324,20 @@ void testInlineImages() {
     CHECK_EQ(sink.icons[3].width, 64);
     CHECK_EQ(sink.icons[3].x, (params.pageWidth - 64) / 2);
   }
+  // Only one 28px line fits on each page. A (12px), the icon (32px)
+  // and B (12px) must wrap onto three pages without losing their order.
+  Geometry narrow;
+  auto params = stickyParams(font);
+  params.baseSizePx = 24;
+  params.pageWidth = params.marginLeft + params.marginRight + 40;
+  params.pageHeight = params.marginTop + params.marginBottom + 28;
+  CHECK(ChapterLayout::layout(opened.source, opened.book.zip(), *entry, entry->name,
+                              params, opened.scratch, narrow) == BookStatus::Ok);
+  CHECK_EQ(narrow.count, 6u);
+  CHECK_EQ(narrow.firstIconPage, narrow.firstTextPage + 1);
+  CHECK_EQ(narrow.followingTextPage, narrow.firstIconPage + 1);
+  CHECK_EQ(narrow.icons[0].x, params.marginLeft);
+
 }
 
 void testImages() {
@@ -1394,6 +1420,19 @@ void testImages() {
     CHECK(cap.pixels[5 * 32 + 24] < 16);              // top right: black
     CHECK(cap.pixels[20 * 32 + 24] > 240);            // bottom right: white
     opened.scratch.release(marked);
+  }
+
+  {
+    PageImage large = png;
+    large.width *= 2;
+    large.height *= 2;
+    static GrayCapture cap;
+    cap = GrayCapture{};
+    CHECK(ImageRenderer::render(opened.source, opened.book.zip(), large, opened.scratch,
+                                GrayCapture::onRow, &cap) == BookStatus::Ok);
+    CHECK_EQ(cap.rows, 96);
+    // Every pixel of a black source sample must remain black in the enlarged icon.
+    for (int y : {20, 21}) for (int x : {96, 97}) CHECK(cap.pixels[y * large.width + x] < 16);
   }
 
   // JPEG render (sips-converted twin of the pattern): lossy, so tolerances.
