@@ -81,6 +81,50 @@
     {
       "file": "globe.svg",
       "sha256": "82c6b8fa0b8e8d775ec9becd86f74a4e50bff7bee4c81f7362de45348504f14d"
+    },
+    {
+      "file": "arrow-up.svg",
+      "sha256": "8c22c25874c80bb062bef985d207d8f1d4a4d7847237d0a8cf720a3235968518"
+    },
+    {
+      "file": "arrow-right.svg",
+      "sha256": "288397fdb73bb4f783cf9eabb726ff47357df1d4e3f1201dd748090579f108b9"
+    },
+    {
+      "file": "rotate-cw.svg",
+      "sha256": "ddcfe6d87240475946935e77411cd4d15a06f3d28a9b921bafed224ebe953668"
+    },
+    {
+      "file": "vibrate.svg",
+      "sha256": "efeb1a51b15b2563ca19eb2bf19858f6c7ffba790dedae75d0df3eb20462a65a"
+    },
+    {
+      "file": "power.svg",
+      "sha256": "1e6b84a659aa43f826cdd8df0a63d349720004e2ccb10c33e415a990a311aa05"
+    },
+    {
+      "file": "focus.svg",
+      "sha256": "d52fde05ccbd7bf629e05daeb8eadf824c85333aeca78e674db01493bc8b1f10"
+    },
+    {
+      "file": "move-horizontal.svg",
+      "sha256": "46f99abb37f82f822d0cb13eebc35e63ffc55a4c35bbd48a8538eb45763abcf9"
+    },
+    {
+      "file": "move-vertical.svg",
+      "sha256": "86b1224300716e364892b634a7004b0afaba036f1c59af0b4e229b233ca3b6fc"
+    },
+    {
+      "file": "text-align-justify.svg",
+      "sha256": "279ebfb43d7a8b4f67d6c009ced72e84791ffe4a5077acef95879a96e4329bca"
+    },
+    {
+      "file": "app-window.svg",
+      "sha256": "78635d0da597104f526ea01dede8ab4d04ccabc7a2229c4baf17f921b15985de"
+    },
+    {
+      "file": "wallpaper.svg",
+      "sha256": "c2e5dad64f7bd44f8ff919d1f8767d271a3140a8868f2fc53ffaaca079102efc"
     }
   ]
 }

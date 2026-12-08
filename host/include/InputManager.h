@@ -1,5 +1,6 @@
 #pragma once
 #include <OrderedInput.h>
+#include <Tab5Keyboard.h>
 #include <BoardConfig.h>
 #include <TouchGesture.h>
 #include <array>
@@ -50,6 +51,7 @@ class InputManager {
   // Physical POWER is sampled independently of the firmware command queue.
   void hostPowerLevel(HostSource source, bool down);
   void hostKey(uint8_t key, bool down);
+  void hostTab5Edge(uint8_t edge);
   void hostHome(bool held);
   void hostTouch(bool held) { touchHeld_ = held; }
   void hostTap(float x, float y);
@@ -57,6 +59,7 @@ class InputManager {
 
  private:
   freeink::TouchGesture gesture_;
+  freeink::Tab5Keyboard tab5_;
   float gestureX_=0,gestureY_=0;
   void hostSwipe(float x, float y, float x1, float y1);
   mutable std::mutex mutex_;

@@ -15,3 +15,14 @@ bluetooth = bluetooth
 moon = moon
 network = wifi
 progress = sliders-horizontal
+arrow-up
+arrow-right
+rotate-cw
+vibrate
+power
+focus
+move-horizontal
+move-vertical
+text-align-justify
+app-window
+wallpaper

@@ -63,8 +63,21 @@ keeps charging disabled on programming failure, uses the rev1.4 4.4 V battery
 policy, and quantizes nominal 500/1000/1500 mA limits to 480/960/1440 mA. The
 consumer periodically calls `service()` with fresh gauge validity flags; a low
 battery result requests orderly application shutdown before BATFET cutoff.
-`BatteryMonitor` reports charger state and external power independently of the
-BQ27220 percentage. Do not configure this chip as a BQ25896.
+The Metalio battery display uses signed BQ27220 Current() (0x0C) and voltage
+(0x08). Net current above +5 mA reports active charging until the display reaches 100%.
+Charging uses a linear voltage estimate from 3300 to 4300 mV. Discharging uses
+the board's measured curve. A one-minute moving average and 5% steps limit
+jitter. Full requires 30 s of valid samples at or above 4300 mV and clears
+below 4280 mV. Gauge failures invalidate the displayed percentage. CX25601N
+reports input presence separately. Incoming battery current or USB host traffic
+also confirms an unclassified input. A previously observed adapter remains
+present across quiet samples until the gauge reports discharge or input
+telemetry becomes unavailable. A quiet
+gauge at boot alone cannot distinguish a charge-only adapter from battery power.
+PicoInk displays the lightning mark for external power, including idle and full.
+See the [vendor gauge implementation](https://github.com/CloudZao/Metalio-E-INK4-Plus/blob/4b607a161517022ec3994007ba69a91e6725b5f4/main/boards/common/power/bq27220/bq27220_gauge.cc#L127-L215)
+and [board calibration](https://github.com/CloudZao/Metalio-E-INK4-Plus/blob/4b607a161517022ec3994007ba69a91e6725b5f4/main/boards/metalio-e-ink4-plus/config.h#L157-L162).
+Do not configure this chip as a BQ25896.
 
 `Rtc` supports PCF8563 countdown interrupts, with second resolution through
 255 seconds and rounded-up minutes through 255 minutes. Alarm flags survive

@@ -4,13 +4,35 @@
 #include <EpdiyConfig.h>
 #include <E0470ScanTiming.h>
 #include <PicoInkProTiming.h>
+#include <PicoInkProBus.h>
 #include <epd_metrics.h>
 extern "C" {
 #include <output_lcd/lcd_driver.h>
 }
 
 namespace freeink {
+i2c_master_bus_handle_t picoInkProBus() {
+  static const auto bus = [] {
+    i2c_master_bus_config_t cfg{};
+    cfg.i2c_port = I2C_NUM_0;
+    cfg.sda_io_num = GPIO_NUM_46;
+    cfg.scl_io_num = GPIO_NUM_47;
+    cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+    cfg.glitch_ignore_cnt = 7;
+    cfg.flags.enable_internal_pullup = true;
+    i2c_master_bus_handle_t handle = nullptr;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&cfg, &handle));
+    return handle;
+  }();
+  return bus;
+}
+
 namespace {
+void initV7(uint32_t width, const EpdInitConfig*) {
+  const EpdI2cConfig i2c{picoInkProBus()};
+  const EpdInitConfig config{&i2c};
+  epd_board_v7.init(width, &config);
+}
 constexpr unsigned baselineUs = 16;
 PicoInkProTimingStatus status{baselineUs};
 LcdLineTiming_t savedLine{};
@@ -93,7 +115,12 @@ const EpdiyConfig& picoInkProEpdiyConfig() {
   };
   static const EpdiyConfig config = [] {
     my_waveform_init();
-    return EpdiyConfig{&epd_board_v7, &panel, my_waveform_fast(), EPD_LUT_4K,
+    static const auto board = [] {
+      auto shared = epd_board_v7;
+      shared.init = initV7;
+      return shared;
+    }();
+    return EpdiyConfig{&board, &panel, my_waveform_fast(), EPD_LUT_4K,
                        1200, 20, true, &MY_WAVEFORM, MODE_GC16, e0470ReadingGl4(),
                        epd_board_v7_rails_good, kReadingRailsIdleMs, &readingTiming};
   }();

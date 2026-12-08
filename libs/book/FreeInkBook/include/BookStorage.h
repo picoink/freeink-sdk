@@ -14,6 +14,8 @@
 namespace freeink {
 namespace book {
 
+struct ImageInfo;
+
 // Random-access byte source for one open book file.
 //
 // readAt() returns the number of bytes actually read (which may be short at
@@ -25,6 +27,9 @@ class BookSource {
   virtual ~BookSource() = default;
   virtual int32_t readAt(uint64_t offset, void* dst, uint32_t len) = 0;
   virtual uint64_t size() const = 0;
+  virtual bool imageDimensions(uint32_t, ImageInfo&) const { return false; }
+  virtual void rememberDimensions(uint32_t, const ImageInfo&) {}
+
 };
 
 // Writable store for one book's layout cache — flat file names inside a

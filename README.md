@@ -137,6 +137,7 @@ so the SD manager itself stays device-agnostic.
 | **Xteink X4 Pro** | ESP32-S3 | SSD1677, UC8179, **or UC8279** (per batch) | 800×480 B/W | GT911 touch, dual warm/cold frontlight, native 1-bit SDMMC, BM8563 RTC, CW2017 battery gauge; controller auto-detected at boot |
 | **Xteink X4 Classic** (X4C) | ESP32-S3 | SSD1677, UC8179, **or UC8279** (per unit) | 800×480 B/W | same board/glass as the X4 Pro but **no touch, no frontlight** — those pins become four extra discrete front buttons (8 buttons total); native 1-bit SDMMC, BM8563 RTC, CW2017 battery gauge; controller auto-detected at boot |
 | **M5Stack Paper Mono** | ESP32-S3 | SSD1677 | 800×480 B/W | non-flashing fast refresh + 3-level grayscale (host-authored LUTs), FT6336 touch, PMIC-PWM frontlight (AW9967), RX8130 RTC, PDM microphone, LEDC buzzer, discrete RGB LED, native 1-bit SDMMC, M5PM1 battery/charging telemetry; power/reset rails sequenced through the on-board M5PM1 PMIC + M5IOE1 expander |
+| **PicoInk Pro** | ESP32-S31 | E0470A01, 16-bit EPDiy V7 | 1216×684 16-gray | Optional FT5446U touch on the shared 100 kHz I²C bus. |
 | **Read Pico** | ESP32-S3 | E0470A01, 16-bit EPDiy + SY7636A | 1216×684 16-gray | CST836U touch and three bezel keys, CW32 power/RTC/indicator, SC7A20H, FCA9555, buzzer, 1-bit SDMMC. [Board and validation notes](docs/read-pico-support.md) |
 | **Metalio E-Ink4-Plus** | ESP32-S31 | E0470A14-AF raw parallel (EPDiy + TPS65185) | 1216×684 16-gray | FT6336U touch and cover keys, TCA9555 buttons/power, 4-bit SDMMC, BQ27220 battery gauge, PCF8563 RTC, warm/cool frontlight; Arduino-ESP32 4 (IDF 6.1); [support notes](docs/metalio-eink4-plus-support.md), hardware validation pending |
 | **Metalio E-Ink 4** | ESP32-S3 | SSD1677 | 800×480 B/W | CST816S touch and cover keys, TCA9555 buttons/power, 1-bit SDMMC, BQ27220 battery gauge, PCF8563 RTC; [bring-up notes and source conflicts](docs/metalio-eink4-support.md), hardware validation pending |
@@ -299,8 +300,7 @@ Notable behaviors on this board:
 **Capacitive touch** (gated by `FREEINK_CAP_TOUCH`) covers eight controllers:
 **CHSC6x** (Murphy M3, IRQ-driven), **GT911** (LilyGo T5 S3, M5Paper v1.1, PaperS3,
 Sticky and X4 Pro; polled, raw register reads plus the reset/address dance, including
-the capacitive home key), the **FT5x06 family** (Paper Mono's FT6336; polled point
-reads gated on the active-low IRQ line), **FT6336U** (Murphy M4; Metalio E-Ink4-Plus, with cover keys), **GSLX680** (EEGO A4,
+the capacitive home key), the **FT5x06 family** (Paper Mono FT6336 with an IRQ gate and PicoInk Pro FT5446U with periodic point reads), **FT6336U** (Murphy M4; Metalio E-Ink4-Plus, with cover keys), **GSLX680** (EEGO A4,
 firmware uploaded at boot), **CST816S** (Metalio E-Ink 4, with cover keys), **CST836U** (Read Pico, two contacts and three bezel keys) and
 **Parade TMA525C** (Onyx Picco, PIP protocol; stable contact IDs and multi-touch when GET_SYSINFO confirms at least two contacts). A build compiles only the drivers its
 selected devices use (`FREEINK_TOUCH_<CONTROLLER>`, each overridable with `-D`). The

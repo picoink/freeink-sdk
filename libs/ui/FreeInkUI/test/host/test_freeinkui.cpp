@@ -2191,14 +2191,19 @@ void testBatteryIndicator() {
   CHECK_EQ(charge.rect.width, 9);  // cavity is 18 wide at 50%
   CHECK(charge.paint == PaintKind::Solid);
 
-  // Charging without an icon keeps the solid fill and overlays a bolt, drawn
-  // as a pixel-authored 5x8 mask bitmap (rasterized triangles blob at this size).
+  // The bolt crosses the real fill boundary without inflating a low charge.
   FakeDrawTarget draw2;
   Frame<4> frame2(draw2, device, input, interactions);
   props.charging = true;
   batteryIndicator(frame2, Rect{400, 0, 80, 20}, props);
   CHECK(draw2.ops[2].paint == PaintKind::Solid);
-  CHECK_EQ(draw2.countKind(FakeDrawTarget::Op::Bitmap), 1u);
+  CHECK_EQ(draw2.ops[2].rect.width, 9);
+  CHECK(draw2.countKind(FakeDrawTarget::Op::Fill) > draw.countKind(FakeDrawTarget::Op::Fill));
+  FakeDrawTarget low;
+  Frame<4> lowFrame(low, device, input, interactions);
+  props.percent = 6;
+  batteryIndicator(lowFrame, Rect{400, 0, 80, 20}, props);
+  CHECK_EQ(low.ops[2].rect.width, 1);
 
   // Percent above 100 clamps to a full cavity.
   FakeDrawTarget draw3;
@@ -2796,14 +2801,14 @@ void testThemePrimitiveParity() {
   CHECK_EQ(draw4.countKind(FakeDrawTarget::Op::Line), 1u);
   CHECK_EQ(draw4.countKind(FakeDrawTarget::Op::Bitmap), 1u);
 
-  // Charging battery draws a bolt (a 5x8 mask bitmap) over the solid fill.
+  // The built-in charging bolt adds ink over the cell.
   FakeDrawTarget draw5;
   Frame<16> frame5(draw5, device, input, interactions);
   BatteryIndicatorProps battery;
   battery.percent = 80;
   battery.charging = true;
   batteryIndicator(frame5, Rect{400, 0, 80, 20}, battery);
-  CHECK_EQ(draw5.countKind(FakeDrawTarget::Op::Bitmap), 1u);
+  CHECK(draw5.countKind(FakeDrawTarget::Op::Fill) > 2u);
 }
 
 
@@ -5460,6 +5465,32 @@ void testFreeInkAppDispatchesScreenActions() {
   CHECK(app.refreshHint() == RefreshHint::Fast);
 }
 
+void testKeyboardFocusAcrossPages() {
+  FakeDrawTarget draw;
+  DeviceContext device{200,120};
+  using App = FreeInkApp<8,4,true>;
+  App app(draw,device);
+  struct Page { App* app; int16_t first; bool focusFirst; } page{&app,0,false};
+  app.setScreen([](App::ScreenType& s,void* data) {
+    auto& p = *static_cast<Page*>(data);
+    for (int16_t i = 0; i < 2; ++i)
+      s.frame().hit({0,int16_t(i*40),120,40},ActionBack,int16_t(p.first+i));
+    if (p.focusFirst) p.app->focusBuiltControl(ActionBack,p.first);
+  }, &page);
+  app.renderDeferred(); app.finishPresentation(true);
+  InputSnapshot next; next.focusNext = true;
+  app.route(next); CHECK(app.invalidated());
+  app.renderDeferred(); app.finishPresentation(true);
+  CHECK_EQ(draw.countKind(FakeDrawTarget::Op::Stroke),1u);
+  CHECK_EQ(app.focusedControl()->value,0);
+  app.route(next); app.renderDeferred(); app.finishPresentation(true);
+  CHECK_EQ(app.focusedControl()->value,1);
+  page.first = 2; page.focusFirst = true;
+  app.invalidate(); app.renderDeferred(); app.finishPresentation(true);
+  InputSnapshot confirm; confirm.confirm = true;
+  CHECK_EQ(app.route(confirm).value,2);
+}
+
 void testDeferredPresentation() {
   FakeDrawTarget draw;
   DeviceContext device{200, 120};
@@ -6451,6 +6482,7 @@ int main() {
   testScreenAnchoredLayout();
   testFreeInkAppDispatchesScreenActions();
   testDeferredPresentation();
+  testKeyboardFocusAcrossPages();
   testPersistentNavigation();
   testGray2DisplayBitmap();
   testFreeInkAppHandlerOverflowFlag();

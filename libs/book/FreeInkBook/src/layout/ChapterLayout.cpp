@@ -752,6 +752,7 @@ class LayoutEngine : public XmlHandler {
     }
     if (strcmp(local, "body") == 0) {
       inBody_ = true;
+      if (const char* id = attrLocal(atts, "id")) sink_.onAnchor(ZipCatalog::hashPath(id), 0);
       // Books style body{} heavily (font-size, text-align); apply it as the
       // root of the element stack.
       if (params_.stylesheet != nullptr) {
@@ -790,11 +791,17 @@ class LayoutEngine : public XmlHandler {
       noteStyleChange();
     }
 
-    // id="" anchors: record the chapter char offset for link/footnote jumps.
-    if (const char* id = attrLocal(atts, "id")) {
-      sink_.onAnchor(ZipCatalog::hashPath(id), parCharBase_ + countChars(parText_, parLen_));
+    // EPUBs may use either an element ID or an HTML named anchor.
+    const char* id = attrLocal(atts, "id");
+    const bool isLink = strcmp(local, "a") == 0;
+    const char* anchorName = isLink ? attrLocal(atts, "name") : nullptr;
+    if (id || anchorName) {
+      const auto offset = parCharBase_ + countChars(parText_, parLen_);
+      if (id) sink_.onAnchor(ZipCatalog::hashPath(id), offset);
+      if (anchorName && (!id || strcmp(id, anchorName) != 0))
+        sink_.onAnchor(ZipCatalog::hashPath(anchorName), offset);
     }
-    if (strcmp(local, "a") == 0) {
+    if (isLink) {
       const char* href = attrLocal(atts, "href");
       if (href != nullptr && parLinkCount_ < kMaxLinksPerPar) {
         const size_t m = scratch_.mark();

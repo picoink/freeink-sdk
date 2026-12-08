@@ -39,6 +39,8 @@ public:
         int32_t pm1VinOutMv = -1;
         int16_t pm1PowerSource = -1;
         bool fullInferred = false;
+        bool currentKnown = false;
+        int16_t currentMilliamps = 0;  // Net current into the battery, signed, when sampled.
     };
 
     // Uses BoardConfig::ACTIVE's battery pins/backend.
@@ -75,15 +77,17 @@ public:
     //   * Gauge boards: a charger IC's status (BQ25896 CHRG_STAT) when present,
     //     else the gauge's own Current() sign (BQ27220, positive = charging), so
     //     a board with a gauge but no charger IC (e.g. X3) still reports it.
+    //   * Metalio E-Ink4 Plus: signed BQ27220 battery current above 5 mA.
+    //     As in the board firmware, the charge indicator turns off at 100%.
     bool isCharging() const;
 
     // True when external power (a USB cable or charger) is physically present.
     //
     // This is NOT isCharging(): a full battery stops charging while still
     // plugged in, so isCharging() goes false with the cable still attached.
-    // Only a source that reports the input rail itself can answer this: the
-    // BQ25896's REG0B (VBUS_STAT[7:5] plus PG_STAT), the SGM41562's REG08
-    // input-present bit, or the M5 PMIC. Boards without one of those cannot observe it.
+    // Input evidence comes from the charger or PMIC. Metalio also reports
+    // external power when its gauge measures more than 5 mA into the battery
+    // and the CX25601N cannot classify the input.
     //
     // `known` (optional, out) is set false when the board has no way to tell,
     // or the read failed. Callers MUST branch on it: a bare false means "no
