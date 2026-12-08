@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../FreeInkUICore.h"
+#include <algorithm>
 
 namespace freeink {
 namespace ui {
@@ -64,9 +65,31 @@ struct BatteryIndicatorProps {
   int16_t glyphHeight = 11;
   int16_t gap = 4;
   // Optional bolt/plug icon drawn over the glyph while charging. Without it,
-  // charging is shown by a dithered fill instead of a solid one.
+  // the built-in bolt contrasts with the actual filled and empty portions.
   BitmapRef chargingIcon{};
 };
+
+// Paint each row of the built-in lightning mark in the opposite color of the
+// cell below it. The fill boundary can cut through the bolt at any percentage.
+__attribute__((noinline)) inline void drawBatteryBolt(DrawTarget& target, Rect cavity, int16_t fillRight, Color color) {
+  static constexpr uint8_t left[]  = {3, 2, 1, 0, 2, 1, 0, 0};
+  static constexpr uint8_t right[] = {5, 4, 3, 5, 4, 3, 2, 1};
+  const int16_t h = std::min<int16_t>(16, cavity.height);
+  const int16_t w = std::min<int16_t>((h * 5 + 7) / 8, cavity.width);
+  if (h <= 0 || w <= 0) return;
+  const Rect bolt = centeredRect(cavity, Size{w, h});
+  const Paint ink = Paint::solid(color), inverse = Paint::solid(invertedColor(color));
+  for (int i = 0; i < 8; ++i) {
+    const int16_t y = bolt.y + i * h / 8;
+    const int16_t height = bolt.y + (i + 1) * h / 8 - y;
+    if (!height) continue;
+    const int16_t x = bolt.x + left[i] * w / 5;
+    const int16_t end = bolt.x + (right[i] * w + 4) / 5;
+    const int16_t split = std::clamp(fillRight, x, end);
+    if (x < split) target.fill({x, y, static_cast<int16_t>(split - x), height}, inverse);
+    if (split < end) target.fill({split, y, static_cast<int16_t>(end - split), height}, ink);
+  }
+}
 
 template <size_t MaxInteractions>
 void batteryIndicator(Frame<MaxInteractions>& frame, Rect rect,
@@ -89,6 +112,7 @@ void batteryIndicator(Frame<MaxInteractions>& frame, Rect rect,
   Rect cavity = props.style == BatteryIndicatorStyle::Bar
                     ? body
                     : body.inset(Insets{2, 2, 2, 2});
+  const int16_t iconFillWidth = static_cast<int16_t>(int32_t(cavity.width) * percent / 100);
   if (props.style == BatteryIndicatorStyle::Icon) {
     frame.target().stroke(body, ink, 1);
     frame.target().fill(Rect{body.right(),
@@ -180,21 +204,8 @@ void batteryIndicator(Frame<MaxInteractions>& frame, Rect rect,
       }
     }
   } else {
-    int16_t fillW = static_cast<int16_t>(
-        (static_cast<int32_t>(cavity.width) * percent) / 100);
-    // The charging bolt draws in the inverse color over the fill; guarantee
-    // enough fill under it to stay visible at low charge (the bolt is
-    // centered, so cover past the cavity midpoint plus the bolt half-width).
-    if (props.charging && !props.chargingIcon) {
-      const int16_t boltHalf =
-          static_cast<int16_t>(((cavity.height - 2) / 2 > 2 ? (cavity.height - 2) / 2 : 2));
-      int16_t minFill = static_cast<int16_t>(cavity.width / 2 + boltHalf + 1);
-      if (minFill > cavity.width) minFill = cavity.width;
-      if (fillW < minFill) fillW = minFill;
-    }
-    if (fillW > 0) {
-      frame.target().fill(Rect{cavity.x, cavity.y, fillW, cavity.height}, ink);
-    }
+    if (iconFillWidth > 0)
+      frame.target().fill(Rect{cavity.x, cavity.y, iconFillWidth, cavity.height}, ink);
   }
   if (props.charging) {
     if (props.chargingIcon) {
@@ -204,28 +215,9 @@ void batteryIndicator(Frame<MaxInteractions>& frame, Rect rect,
                             static_cast<int16_t>(props.chargingIcon.height)}),
           props.chargingIcon, BitmapMode::Center, ink);
     } else {
-      // Hand-drawn 5x8 bolt mask: at glyph-cavity sizes (~8 px) rasterized
-      // triangles degenerate into a blob, so the shape is pixel-authored.
-      // Drawn in the inverse color so it reads over both the filled and empty
-      // parts of the cavity.
-      static constexpr uint8_t BOLT_5X8[] = {
-          0x18,  // ...XX
-          0x30,  // ..XX.
-          0x60,  // .XX..
-          0xF8,  // XXXXX
-          0x30,  // ..XX.
-          0x60,  // .XX..
-          0xC0,  // XX...
-          0x80,  // X....
-      };
-      BitmapRef boltMask;
-      boltMask.data = BOLT_5X8;
-      boltMask.width = 5;
-      boltMask.height = 8;
-      boltMask.format = BitmapFormat::BW1;  // set bit = ink
-      frame.target().bitmap(centeredRect(cavity, Size{5, 8}), boltMask,
-                            BitmapMode::Center,
-                            Paint::solid(invertedColor(props.color)));
+      // Bar styles retain the fixed inverse overlay used for arbitrary tracks.
+      const Rect area = isBar ? centeredRect(cavity, Size{5, 8}) : cavity;
+      drawBatteryBolt(frame.target(), area, isBar ? area.right() : cavity.x + iconFillWidth, props.color);
     }
   }
   if (props.label) {

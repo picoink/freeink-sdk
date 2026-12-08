@@ -14,6 +14,17 @@ inline void configureReaderFonts(DisplayTarget& target, RuntimeGlyphSource& sour
   target.setFont(7,source,60,72,60);
   target.setGlyphFallback(&source);
 }
+inline BatteryIndicatorProps readerBatteryIndicator(uint8_t percent, bool charging, const char* label = nullptr) {
+  BatteryIndicatorProps props;
+  props.percent = percent;
+  props.charging = charging;
+  props.label = label;
+  props.text.font = 3;
+  props.glyphWidth = 32;
+  props.glyphHeight = 20;
+  props.gap = 6;
+  return props;
+}
 inline ThemeTokens readerTheme() {
   auto theme = defaultThemeTokens(0,1,2);
   theme.headerHeight = 88; theme.footerHeight = 96; theme.rowHeight = 120;

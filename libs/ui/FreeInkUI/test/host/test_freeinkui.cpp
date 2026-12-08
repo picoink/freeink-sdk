@@ -2191,14 +2191,19 @@ void testBatteryIndicator() {
   CHECK_EQ(charge.rect.width, 9);  // cavity is 18 wide at 50%
   CHECK(charge.paint == PaintKind::Solid);
 
-  // Charging without an icon keeps the solid fill and overlays a bolt, drawn
-  // as a pixel-authored 5x8 mask bitmap (rasterized triangles blob at this size).
+  // The bolt crosses the real fill boundary without inflating a low charge.
   FakeDrawTarget draw2;
   Frame<4> frame2(draw2, device, input, interactions);
   props.charging = true;
   batteryIndicator(frame2, Rect{400, 0, 80, 20}, props);
   CHECK(draw2.ops[2].paint == PaintKind::Solid);
-  CHECK_EQ(draw2.countKind(FakeDrawTarget::Op::Bitmap), 1u);
+  CHECK_EQ(draw2.ops[2].rect.width, 9);
+  CHECK(draw2.countKind(FakeDrawTarget::Op::Fill) > draw.countKind(FakeDrawTarget::Op::Fill));
+  FakeDrawTarget low;
+  Frame<4> lowFrame(low, device, input, interactions);
+  props.percent = 6;
+  batteryIndicator(lowFrame, Rect{400, 0, 80, 20}, props);
+  CHECK_EQ(low.ops[2].rect.width, 1);
 
   // Percent above 100 clamps to a full cavity.
   FakeDrawTarget draw3;
@@ -2796,14 +2801,14 @@ void testThemePrimitiveParity() {
   CHECK_EQ(draw4.countKind(FakeDrawTarget::Op::Line), 1u);
   CHECK_EQ(draw4.countKind(FakeDrawTarget::Op::Bitmap), 1u);
 
-  // Charging battery draws a bolt (a 5x8 mask bitmap) over the solid fill.
+  // The built-in charging bolt adds ink over the cell.
   FakeDrawTarget draw5;
   Frame<16> frame5(draw5, device, input, interactions);
   BatteryIndicatorProps battery;
   battery.percent = 80;
   battery.charging = true;
   batteryIndicator(frame5, Rect{400, 0, 80, 20}, battery);
-  CHECK_EQ(draw5.countKind(FakeDrawTarget::Op::Bitmap), 1u);
+  CHECK(draw5.countKind(FakeDrawTarget::Op::Fill) > 2u);
 }
 
 
