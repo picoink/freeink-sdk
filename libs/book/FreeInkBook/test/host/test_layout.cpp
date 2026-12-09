@@ -1340,6 +1340,50 @@ void testInlineImages() {
 
 }
 
+void testInlineGlyphs() {
+  OpenedBook opened;
+  CHECK(opened.open("minimal.epub"));
+  const auto& zip = opened.book.zip();
+  const auto* entry = zip.find("OEBPS/text/glyph.xhtml");
+  CHECK(entry != nullptr);
+  if (!entry) return;
+  struct IdeographFont : FakeFont {
+    int16_t advance(uint32_t cp, uint16_t size, uint8_t flags) override {
+      return cp >= 0x3400 ? size : FakeFont::advance(cp, size, flags);
+    }
+    bool inkBounds(uint32_t, uint16_t size, uint8_t, int16_t& top, uint16_t& height) override {
+      top = -int(size) * 3 / 4;
+      height = size * 7 / 8;
+      return true;
+    }
+  } font;
+  for (uint16_t size : {24, 48, 64}) {
+    LayoutParams params = stickyParams(font);
+    params.baseSizePx = size;
+    ImageCollectSink placed;
+    CHECK(ChapterLayout::layout(opened.source, zip, *entry, entry->name, params,
+                                opened.scratch, placed) == BookStatus::Ok);
+    CHECK_EQ(placed.count, 8u);
+    if (placed.count != 8u) continue;
+    for (int i = 0; i < 2; ++i) {
+      const auto& glyph = placed.images[i];
+      CHECK_EQ(glyph.crop.x, 3);
+      CHECK_EQ(glyph.crop.width, 18);
+      CHECK_EQ(glyph.height, size * 7 / 8);
+      static GrayCapture cap;
+      CHECK(ImageRenderer::render(opened.source, zip, glyph, opened.scratch, GrayCapture::onRow,
+                                  &cap) == BookStatus::Ok);
+      CHECK_EQ(cap.width, glyph.width);
+      CHECK_EQ(cap.pixels[0], 0);
+      CHECK_EQ(cap.pixels[cap.width / 4], 255);
+    }
+    for (int i = 2; i < 8; ++i) CHECK_EQ(placed.images[i].crop.width, 0);
+    CHECK_EQ(placed.images[2].width, 24);
+    CHECK_EQ(placed.images[3].height, size / 2);
+    CHECK_EQ(placed.images[5].width, 24);
+  }
+}
+
 void testImages() {
   OpenedBook opened;
   CHECK(opened.open("minimal.epub"));
@@ -2119,6 +2163,7 @@ int main(int argc, char** argv) {
   testKerningAffectsMeasurement();
   testWidowOrphan();
   testInlineImages();
+  testInlineGlyphs();
   testImages();
   testProgressiveJpeg();
   testImagePrescanMemory();

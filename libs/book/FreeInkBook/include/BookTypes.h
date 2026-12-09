@@ -32,6 +32,11 @@ const char* bookStatusName(BookStatus status);
 // logs — device debugging must never have to guess what is linked.
 const char* vendorVersions();
 
+// Source-pixel rectangle for a small raster glyph. Zero width uses the full image.
+struct GlyphCrop {
+  uint8_t x = 0, y = 0, width = 0, height = 0;
+};
+
 struct BookMetadata {
   const char* title = "";
   const char* author = "";

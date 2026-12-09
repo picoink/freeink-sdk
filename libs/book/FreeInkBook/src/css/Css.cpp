@@ -267,6 +267,12 @@ ImageLength ImageLength::parse(const char* text, uint32_t len) {
   const auto unit = text + i;
   const auto n = len - i;
   if (!n || (n == 2 && !strncmp(unit, "px", 2))) return {Pixels, static_cast<uint16_t>(whole)};
+  // Keep explicitly sized media out of automatic glyph sizing even for
+  // lengths this renderer cannot resolve against the containing block yet.
+  constexpr const char* otherUnits[] = {"%", "pt", "pc", "in", "cm", "mm", "ex", "ch",
+                                        "vw", "vh", "vmin", "vmax"};
+  for (const auto* other : otherUnits)
+    if (strlen(other) == n && !strncmp(unit, other, n)) return {OtherLength, 0};
   const auto hundredths = whole * 100 + fraction;
   if (hundredths > 8191) return {};
   if (n == 2 && !strncmp(unit, "em", 2)) return {Em, static_cast<uint16_t>(hundredths)};

@@ -24,6 +24,7 @@
 #include "epub/PackageParsers.h"
 #include "epub/XmlSax.h"
 #include "text/arab_shaping.h"
+#include "render/ImageRenderer.h"
 
 namespace freeink {
 namespace book {
@@ -189,6 +190,27 @@ bool isCjk(uint32_t cp) {
   return (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7AF) ||
          (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF60) ||
          (cp >= 0x20000 && cp <= 0x3FFFF);
+}
+
+bool isIdeograph(uint32_t cp) {
+  return (cp >= 0x3400 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff) ||
+         (cp >= 0x20000 && cp <= 0x323af);
+}
+
+bool markedAsGlyph(const char** atts) {
+  const char* classes = attrLocal(atts, "class");
+  while (classes && *classes) {
+    classes += strspn(classes, " \t\r\n");
+    const size_t len = strcspn(classes, " \t\r\n");
+    if (len >= 5 && !strncmp(classes, "gaiji", 5) && (len == 5 || classes[5] == '-'))
+      return true;
+    classes += len;
+  }
+  const char* alt = attrLocal(atts, "alt");
+  if (!alt || !*alt) return false;
+  uint32_t i = 0;
+  const auto cp = decodeUtf8(alt, strlen(alt), i);
+  return isIdeograph(cp) && !alt[i];
 }
 
 bool isLatinWordChar(uint32_t cp) {
@@ -1022,14 +1044,17 @@ class LayoutEngine : public XmlHandler {
   // Paths grow backwards into the unused end of the paragraph buffer. They
   // must survive page emission, which resets the separate page arena.
   struct InlineImage {
-    uint16_t offset, path, width, height;
+    uint16_t offset, path, width, height, advance;
+    int16_t belowBaseline;
+    GlyphCrop crop;
+    bool markedGlyph;
   };
   InlineImage icons_[kMaxImagesPerPage];
   uint16_t iconCount_ = 0;
   uint16_t pathStart_ = kParTextCap;
   static constexpr uint32_t kImageToken = 0x80000000u;
 
-  bool appendImage(const char* href, uint16_t w, uint16_t h) {
+  bool appendImage(const char* href, uint16_t w, uint16_t h, GlyphCrop crop, bool markedGlyph) {
     const size_t bytes = strlen(href) + 1;
     if (bytes + 8 >= kParTextCap) return false;
     if (iconCount_ == kMaxImagesPerPage || parLen_ + bytes + 8 >= pathStart_) {
@@ -1042,7 +1067,7 @@ class LayoutEngine : public XmlHandler {
     noteStyleChange();
     pathStart_ -= bytes;
     memcpy(parText_ + pathStart_, href, bytes);
-    icons_[iconCount_++] = {static_cast<uint16_t>(parLen_), pathStart_, w, h};
+    icons_[iconCount_++] = {static_cast<uint16_t>(parLen_), pathStart_, w, h, w, 0, crop, markedGlyph};
     // U+FFFC gives the Unicode line breaker an indivisible inline object.
     appendRaw(char(0xef));
     appendRaw(char(0xbf));
@@ -1168,7 +1193,7 @@ class LayoutEngine : public XmlHandler {
       // Fallback (table overflow or over-long href): probe inline. This is
       // the old two-concurrent-streams path — rare by construction.
       const ZipEntry* entry = zip_->find(resolved);
-      if (entry != nullptr) probeImage(source_, *entry, parseArena_, &info);
+      if (entry != nullptr) ImageRenderer::probeForLayout(source_, *entry, parseArena_, info);
     }
     if (resolved == nullptr || info.kind == ImageInfo::Kind::Unknown || info.width == 0 ||
         info.height == 0) {
@@ -1182,11 +1207,13 @@ class LayoutEngine : public XmlHandler {
     int32_t w = info.width;
     int32_t h = info.height;
     const int32_t em = sizePxForPct(currentSizePct());
+    bool autoSize = true;
     auto pixels = [&](ImageLength length, const char* attr) {
       if (length.unit == ImageLength::Unset) {
         const char* raw = attrLocal(atts, attr);
         if (raw) length = ImageLength::parse(raw, strlen(raw));
       }
+      autoSize &= length.unit == ImageLength::Unset || length.unit == ImageLength::Auto;
       return length.pixels(em, params_.baseSizePx);
     };
     const int32_t height = pixels(decl.imageHeight, "height");
@@ -1218,7 +1245,23 @@ class LayoutEngine : public XmlHandler {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
 
-    if (inFlow && appendImage(resolved, w, h)) {
+    GlyphCrop crop{};
+    bool markedGlyph = false;
+    if (inFlow && autoSize && info.width <= 128 && info.height <= 128 && !currentLink_ &&
+        !(currentFlags() & (StyleSuperscript | StyleSubscript))) {
+      const char* role = attrLocal(atts, "role");
+      const char* alt = attrLocal(atts, "alt");
+      markedGlyph = markedAsGlyph(atts);
+      const bool decorative = (role && (!strcmp(role, "presentation") || !strcmp(role, "none"))) ||
+                              (alt && !*alt && !markedGlyph);
+      if (!decorative && (markedGlyph || info.hasStrokes)) {
+        crop = info.ink;
+        // Preserve the original em square around a thin stroke or dot.
+        if (markedGlyph && (crop.width * 2 < info.width || crop.height * 2 < info.height))
+          crop = {0, 0, uint8_t(info.width), uint8_t(info.height)};
+      }
+    }
+    if (inFlow && appendImage(resolved, w, h, crop, markedGlyph)) {
       scratch_.release(marked);
       return;
     }
@@ -1241,6 +1284,7 @@ class LayoutEngine : public XmlHandler {
       return;
     }
     PageImage& img = images_[imageCount_++];
+    img.crop = {};
     img.href = hrefCopy;
     img.width = static_cast<uint16_t>(w);
     img.height = static_cast<uint16_t>(h);
@@ -1314,7 +1358,7 @@ class LayoutEngine : public XmlHandler {
 
   int32_t advanceFor(uint32_t cp, uint32_t prevCp, const Span& span,
                      uint8_t extraFlags = 0) const {
-    if (cp >= kImageToken) return icons_[cp - kImageToken].width;
+    if (cp >= kImageToken) return icons_[cp - kImageToken].advance;
     if (prevCp >= kImageToken) prevCp = 0;
     if (cp == '\n' || cp == 0xAD) return 0;  // soft hyphen: invisible until a break uses it
     const uint16_t sizePx = spanSizePx(span);
@@ -1519,6 +1563,49 @@ class LayoutEngine : public XmlHandler {
 
   // --- place phase -------------------------------------------------------------
 
+  // Look on both sides, allowing an intervening comma or another inline
+  // object. A CJK heading elsewhere in the paragraph is weak evidence.
+  bool hasNearbyText(uint16_t offset, bool marked) const {
+    uint32_t pos = offset;
+    for (int n = 0; n < 3 && pos > 0; ++n) {
+      --pos;
+      while (pos && (uint8_t(parText_[pos]) & 0xc0) == 0x80) --pos;
+    }
+    for (int after = 0; pos < parLen_ && after <= 3;) {
+      if (pos >= offset) ++after;
+      const auto cp = decodeUtf8(parText_, parLen_, pos);
+      if (marked ? cp > 32 && cp != 0xfffc : isIdeograph(cp)) return true;
+    }
+    return false;
+  }
+
+  void sizeInlineGlyphs() {
+    for (unsigned i = 0; i < iconCount_; ++i) {
+      auto& icon = icons_[i];
+      if (!icon.crop.width) continue;
+      if (!hasNearbyText(icon.offset, icon.markedGlyph)) {
+        icon.crop = {};
+        continue;
+      }
+      const Span& span = spanAt(icon.offset);
+      const auto em = sizePxForPct(span.sizePct);
+      constexpr uint32_t reference = 0x548c;  // 和: a full-height ideograph.
+      int cell = params_.font->advance(reference, em, span.flags);
+      if (cell <= 0) cell = em;
+      cell = std::min(cell, std::max(1, params_.pageWidth - params_.marginLeft - params_.marginRight));
+      int16_t top = -int16_t((em * 80 + 50) / 100);
+      uint16_t inkHeight = std::max(1, (em * 90 + 50) / 100);
+      params_.font->inkBounds(reference, em, span.flags, top, inkHeight);
+      const int maxHeight = params_.pageHeight - params_.marginTop - params_.marginBottom;
+      inkHeight = std::min<int>(inkHeight, std::max(1, maxHeight));
+      const auto crop = icon.crop;
+      icon.width = std::clamp((inkHeight * crop.width + crop.height / 2) / crop.height, 1, cell);
+      icon.height = std::max(1, (icon.width * crop.height + crop.width / 2) / crop.width);
+      icon.advance = cell;
+      icon.belowBaseline = top + (int(inkHeight) + icon.height) / 2;
+    }
+  }
+
   void flushParagraph() {
     if (parLen_ == 0) {
       continued_ = false;
@@ -1544,6 +1631,7 @@ class LayoutEngine : public XmlHandler {
     advanceY(static_cast<int16_t>(static_cast<int32_t>(sizePx) * para_.spaceBeforePct *
                                   params_.paragraphSpacingPct / 10000));
 
+    if (iconCount_) sizeInlineGlyphs();
     measureParagraphLines();
 
     uint32_t idx = 0;
@@ -1585,7 +1673,9 @@ class LayoutEngine : public XmlHandler {
       for (uint32_t l = 0; l < take && !failed_ && !stopParse; ++l) {
         const auto& line = lines_[idx + l];
         uint16_t images = 0;
-        placeLine(line, sizePx, imageLineHeight(line, sizePx, lineHeight, images), idx + l == 0);
+        int16_t baselineOffset;
+        const int16_t height = imageLineHeight(line, sizePx, lineHeight, images, &baselineOffset);
+        placeLine(line, sizePx, height, baselineOffset, idx + l == 0);
       }
       idx += take;
       if (idx < lineCount_ && !stopParse) emitPage();
@@ -1618,19 +1708,23 @@ class LayoutEngine : public XmlHandler {
   };
 
   int16_t imageLineHeight(const LineRec& line, uint16_t size, int16_t normal,
-                          uint16_t& images) const {
-    int32_t ascent = 0;
+                          uint16_t& images, int16_t* baselineOffset = nullptr) const {
+    int32_t ascent = params_.font->ascent(size);
+    int32_t descent = normal - ascent;
     for (uint16_t i = 0; i < iconCount_; ++i) {
       const auto& icon = icons_[i];
       if (icon.offset >= line.start && icon.offset < line.end) {
         ++images;
-        ascent = std::max<int32_t>(ascent, icon.height);
+        ascent = std::max<int32_t>(ascent, icon.height - icon.belowBaseline);
+        descent = std::max<int32_t>(descent, icon.belowBaseline);
       }
     }
-    return ascent ? std::max<int32_t>(normal, ascent + normal - params_.font->ascent(size)) : normal;
+    if (baselineOffset) *baselineOffset = ascent;
+    return ascent + descent;
   }
 
-  void placeLine(const LineRec& rec, uint16_t sizePx, int16_t lineHeight, bool firstLine) {
+  void placeLine(const LineRec& rec, uint16_t sizePx, int16_t lineHeight,
+                 int16_t baselineOffset, bool firstLine) {
     if (rec.end == rec.start) {  // blank line (e.g. double <br/>)
       pageY_ += lineHeight;
       return;
@@ -1672,7 +1766,7 @@ class LayoutEngine : public XmlHandler {
     const int32_t perGap = justify ? leftover / static_cast<int32_t>(gaps) : 0;
     int32_t gapRemainder = justify ? leftover % static_cast<int32_t>(gaps) : 0;
 
-    int16_t baselineY = static_cast<int16_t>(pageY_ + params_.font->ascent(sizePx) + lineHeight - lineHeightFor(sizePx));
+    int16_t baselineY = static_cast<int16_t>(pageY_ + baselineOffset);
 
     // --- collect segments in LOGICAL order -----------------------------------
     Seg segs[64];
@@ -1815,9 +1909,10 @@ class LayoutEngine : public XmlHandler {
         failed_ = true;
         return false;
       }
-      images_[imageCount_++] = {href, static_cast<int16_t>(x),
-                                static_cast<int16_t>(baseline - icon.height), icon.width, icon.height};
-      x += icon.width;
+      images_[imageCount_++] = {href, static_cast<int16_t>(x + (icon.advance - icon.width) / 2),
+                                static_cast<int16_t>(baseline + icon.belowBaseline - icon.height),
+                                icon.width, icon.height, icon.crop};
+      x += icon.advance;
       seg.start = icon.offset + 3;
     }
     seg.end = end;
@@ -2008,7 +2103,7 @@ void prescanImages(BookSource& bookSource, const ZipCatalog* zip, BookSource& ch
         // probe path did.
         for (uint16_t i = 0; i < probedCount; ++i) {
           const ZipEntry* target = zip->findByHash(probed[i].hrefHash);
-          if (target != nullptr) probeImage(bookSource, *target, parseArena, &probed[i].info);
+          if (target != nullptr) ImageRenderer::probeForLayout(bookSource, *target, parseArena, probed[i].info);
         }
       }
     }

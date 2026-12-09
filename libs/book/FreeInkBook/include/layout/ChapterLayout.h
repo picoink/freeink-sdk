@@ -70,6 +70,7 @@ struct PageImage {
   int16_t y;        // top edge
   uint16_t width;   // placement size (aspect-preserving)
   uint16_t height;
+  GlyphCrop crop{};
 };
 
 // A tappable link region (an <a href> on this page). `target` is the

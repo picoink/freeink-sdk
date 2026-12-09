@@ -4,6 +4,7 @@
 #include "render/ImageRenderer.h"
 
 #include <string.h>
+#include <algorithm>
 
 #include <pngle.h>
 #include <tjpgd.h>
@@ -641,6 +642,56 @@ void ditherRowOrdered(const uint8_t* gray, uint16_t width, uint16_t y, uint8_t* 
   }
 }
 
+// Analyze only icon-sized source files. Work row-by-row, before the chapter
+// inflate stream opens. Keep negative results as well as ink rectangles.
+void ImageRenderer::probeForLayout(BookSource& source, const ZipEntry& entry, Arena& scratch, ImageInfo& info) {
+  if (probeImage(source, entry, scratch, &info) != BookStatus::Ok || info.inkChecked ||
+      info.progressive || entry.uncompressedSize > 16384 || entry.compressedSize > 17408 ||
+      info.width < 8 || info.height < 8 || info.width > 128 || info.height > 128 ||
+      info.width * 2 < info.height || info.height * 2 < info.width) return;
+
+  struct Scan {
+    int left = 128, right = -1, top = 128, bottom = -1;
+    unsigned dark = 0, rowsWithStrokes = 0, edgeMarks = 0;
+    uint16_t height;
+    static bool row(void* ctx, uint16_t y, const uint8_t* gray, uint16_t width) {
+      auto& s = *static_cast<Scan*>(ctx);
+      unsigned runs = 0;
+      bool previous = false;
+      for (int x = 0; x < width; ++x) {
+        if ((!x || x + 1 == width || !y || y + 1 == s.height) && gray[x] < 216)
+          ++s.edgeMarks;
+        const bool dark = gray[x] < 160;
+        if (dark) {
+          ++s.dark;
+          if (!previous) ++runs;
+          s.left = std::min(s.left, x);
+          s.right = std::max(s.right, x);
+          s.top = std::min(s.top, int(y));
+          s.bottom = y;
+        }
+        previous = dark;
+      }
+      if (runs >= 3) ++s.rowsWithStrokes;
+      return true;
+    }
+  } scan{};
+  scan.height = info.height;
+  const PageImage natural{nullptr, 0, 0, info.width, info.height};
+  if (ImageRenderer::renderEntry(source, entry, natural, scratch, Scan::row, &scan) != BookStatus::Ok)
+    return;
+  info.inkChecked = true;
+  if (scan.dark && scan.edgeMarks <= (info.width + info.height) / 16u) {
+    const auto w = uint8_t(scan.right - scan.left + 1), h = uint8_t(scan.bottom - scan.top + 1);
+    info.ink = {uint8_t(scan.left), uint8_t(scan.top), w, h};
+    const unsigned area = unsigned(w) * h;
+    info.hasStrokes = w * 2 >= info.width && h * 2 >= info.height &&
+        w * 3 >= h * 2 && h * 3 >= w * 2 && scan.dark * 12 >= area &&
+        scan.dark * 2 <= area && scan.rowsWithStrokes * 4 >= h;
+  }
+  source.rememberDimensions(entry.localHeaderOffset, info);
+}
+
 BookStatus ImageRenderer::render(BookSource& source, const ZipCatalog& zip,
                                  const PageImage& image, Arena& scratch, ImageRowFn rowFn,
                                  void* user, ImageBackend* backend) {
@@ -654,6 +705,40 @@ BookStatus ImageRenderer::renderEntry(BookSource& source, const ZipEntry& entry,
   if (image.width == 0 || image.height == 0) return BookStatus::Unsupported;
 
   const size_t marked = scratch.mark();
+  if (image.crop.width) {
+    ImageInfo info;
+    BookStatus status = probeImage(source, entry, scratch, &info);
+    const auto crop = image.crop;
+    if (status != BookStatus::Ok) return status;
+    if (!crop.height || info.width > 128 || info.height > 128 ||
+        crop.x + crop.width > info.width || crop.y + crop.height > info.height)
+      return BookStatus::Stale;
+    // Crop at source resolution, before resampling. Only the visible cell is
+    // painted, so opaque white padding cannot overwrite adjacent text.
+    struct CroppedRows {
+      RowScaler scaler;
+      GlyphCrop crop;
+      static bool row(void* context, uint16_t y, const uint8_t* gray, uint16_t) {
+        auto& rows = *static_cast<CroppedRows*>(context);
+        if (y < rows.crop.y || y >= rows.crop.y + rows.crop.height) return true;
+        return rows.scaler.feedSourceRow(y - rows.crop.y, gray + rows.crop.x);
+      }
+    } rows{};
+    rows.crop = crop;
+    rows.scaler.srcW = crop.width;
+    rows.scaler.srcH = crop.height;
+    rows.scaler.dstW = image.width;
+    rows.scaler.dstH = image.height;
+    rows.scaler.rowFn = rowFn;
+    rows.scaler.user = user;
+    status = BookStatus::OutOfMemory;
+    if (initScaler(rows.scaler, scratch)) {
+      const PageImage natural{image.href, 0, 0, info.width, info.height};
+      status = renderEntry(source, entry, natural, scratch, CroppedRows::row, &rows, backend);
+    }
+    scratch.release(marked);
+    return status;
+  }
   if (backend) {
     const auto result=backend->render(source,entry,image,scratch,rowFn,user);
     scratch.release(marked);

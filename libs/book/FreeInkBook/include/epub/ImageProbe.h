@@ -23,6 +23,9 @@ struct ImageInfo {
   uint16_t width = 0;
   uint16_t height = 0;
   bool progressive = false;  // JPEG SOF2 — needs the DC-only decode path
+  GlyphCrop ink{};
+  bool inkChecked = false;
+  bool hasStrokes = false;
 };
 
 // Scratch is released before returning. Returns Ok with kind=Unknown for

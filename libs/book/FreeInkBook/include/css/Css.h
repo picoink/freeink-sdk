@@ -30,7 +30,7 @@ enum class TextAlign : uint8_t { Inherit = 0, Left, Right, Center, Justify };
 
 // Compact because every stylesheet keeps a fixed array of rules in the book arena.
 struct ImageLength {
-  enum Unit : uint16_t { Unset, Auto, Pixels, Em, RootEm };
+  enum Unit : uint16_t { Unset, Auto, Pixels, Em, RootEm, OtherLength };
   uint16_t amount : 13;
   Unit unit : 3;
   ImageLength() : amount(0), unit(Unset) {}
