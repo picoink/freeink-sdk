@@ -10,7 +10,7 @@ namespace book {
 
 namespace {
 
-constexpr uint16_t kFormatVersion = 3;  // v3: link records + anchor table
+constexpr uint16_t kFormatVersion = 4;  // v4 stores the source rectangle for inline glyphs
 constexpr uint32_t kHeaderSize = 12;
 constexpr uint32_t kFooterSize = 24;  // v3: + anchors + totalChars
 // Partial (suspended-build) footer: the final footer's five u32 fields plus
@@ -65,13 +65,7 @@ static BookStatus decodePageBlob(const uint8_t* blob, uint32_t blobLen, uint32_t
 // Bump when layout BEHAVIOR changes without a format change (ligatures,
 // breaking rules, spacing math) — stale caches would otherwise render with
 // mismatched widths after a firmware update.
-constexpr uint32_t kLayoutRevision = 10;  // 10: FtFont::ligature() now folds ff/fi/fl/ffi/ffl via GSUB
-                                          // (previously always 0, unlike TtfFont's own check)
-                                          // (9: uniform per-paragraph line grid (CrossPoint parity),
-                                          //  8: inline CSS sizes/margins + line box sizing,
-                                          //  7: image dimension pre-scan,
-                                          //  6: focus reading + non-ASCII hyphenation,
-                                          //  5: Korean/CJ punct, 4: Arabic, 3: bidi, 2: ligatures)
+constexpr uint32_t kLayoutRevision = 13;  // Raster glyphs use the local font metrics.
 
 uint32_t layoutGenerationHash(const LayoutParams& params, uint32_t fontFingerprint) {
   uint32_t hash = 2166136261u;
@@ -205,12 +199,16 @@ bool PageCacheWriter::onPage(const Page& page) {
   for (uint16_t m = 0; m < page.imageCount; ++m) {
     const PageImage& img = page.images[m];
     const uint16_t hrefLen = static_cast<uint16_t>(strlen(img.href));
-    uint8_t rec[10];
+    uint8_t rec[14];
     putU16(rec, static_cast<uint16_t>(img.x));
     putU16(rec + 2, static_cast<uint16_t>(img.y));
     putU16(rec + 4, img.width);
     putU16(rec + 6, img.height);
     putU16(rec + 8, hrefLen);
+    rec[10] = img.crop.x;
+    rec[11] = img.crop.y;
+    rec[12] = img.crop.width;
+    rec[13] = img.crop.height;
     if (!writeRaw(rec, sizeof(rec))) return false;
     if (!writeRaw(img.href, hrefLen)) return false;
   }
@@ -547,14 +545,15 @@ static BookStatus decodePageBlob(const uint8_t* blob, uint32_t blobLen, uint32_t
     pos += run.len;
   }
   for (uint16_t m = 0; m < imageCount; ++m) {
-    if (pos + 10 > blobLen) return BookStatus::Stale;
+    if (pos + 14 > blobLen) return BookStatus::Stale;
     PageImage& img = images[m];
     img.x = static_cast<int16_t>(getU16(blob + pos));
     img.y = static_cast<int16_t>(getU16(blob + pos + 2));
     img.width = getU16(blob + pos + 4);
     img.height = getU16(blob + pos + 6);
     const uint16_t hrefLen = getU16(blob + pos + 8);
-    pos += 10;
+    img.crop = {blob[pos + 10], blob[pos + 11], blob[pos + 12], blob[pos + 13]};
+    pos += 14;
     if (pos + hrefLen + 1 > blobLen + 1 || pos + hrefLen > blobLen) return BookStatus::Stale;
     // NUL-terminate in place: hrefs are stored back to back, so borrow one
     // byte of the following record via a scratch copy instead.

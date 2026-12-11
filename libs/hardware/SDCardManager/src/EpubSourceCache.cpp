@@ -2,6 +2,7 @@
 #if FREEINK_TIERED_LAYOUT
 #include <algorithm>
 #include <new>
+#include <layout/ChapterLayout.h>
 
 namespace freeink {
 namespace {
@@ -77,7 +78,7 @@ bool EpubSourceCache::inspectLarge(StorageFile& file, Entry& e) {
   if (!n && probe_->reader.totalProduced() == e.zip.expanded) e.large = Entry::TextOnly;
   if (n <= 0 || e.large != Entry::Unknown) {
     stopProbe();
-    return n >= 0;
+    return n >= 0 && e.large != Entry::Unknown;
   }
   return true;
 }
@@ -94,6 +95,8 @@ void EpubSourceCache::trim() {
   stopProbe();
   for (size_t i = 0; i < count_; ++i) drop(index_[i]);
   exhausted_ = true;
+  current_ = UINT32_MAX;
+  stats_.wholeBook = false;
 }
 void EpubSourceCache::clear() {
   trim();
@@ -102,6 +105,7 @@ void EpubSourceCache::clear() {
   count_ = cursor_ = 0;
   current_ = UINT32_MAX;
   identity_[0] = 0;
+  managed_ = false;
 }
 bool EpubSourceCache::attach(const Catalog& catalog, const char* identity) {
   if (index_ && fingerprint_ == catalog.fingerprint() && !strcmp(identity_, identity)) return true;
@@ -150,7 +154,7 @@ bool EpubSourceCache::header(StorageFile& file, Entry& e) {
 bool EpubSourceCache::admit(Entry& e, bool foreground) {
   if (e.bytes) return true;
   // Large entries remain streaming until the idle check has identified prose.
-  if (e.zip.kind != Catalog::Text || !e.zip.compressed ||
+  if ((e.zip.kind != Catalog::Text && !e.smallIcon()) || !e.zip.compressed ||
       (e.zip.expanded > 512 * 1024 && e.large != Entry::TextOnly) || (e.zip.method != 0 && e.zip.method != 8))
     return false;
   auto& memory = resources::Memory::get();
@@ -203,7 +207,7 @@ int EpubSourceCache::read(StorageFile& file, uint64_t at, void* out, uint32_t le
   switch (e->zip.kind) {
     case Catalog::Text:
       stats_.textRead += n;
-      if (pos + hit == e->filled && admit(*e, true)) {
+      if ((!managed_ || e->zip.header == current_) && pos + hit == e->filled && admit(*e, true)) {
         memcpy(e->bytes + e->filled, dst + hit, n);
         e->filled += n;
         e->lastUse = ++clock_;
@@ -218,7 +222,126 @@ int EpubSourceCache::read(StorageFile& file, uint64_t at, void* out, uint32_t le
   }
   return int(hit) + n;
 }
+bool EpubSourceCache::Entry::iconCandidate() const {
+  return zip.kind == Catalog::Image && zip.expanded && zip.expanded <= 16 * 1024 &&
+         zip.compressed && zip.compressed <= 17 * 1024 && (zip.method == 0 || zip.method == 8);
+}
+bool EpubSourceCache::Entry::smallIcon() const {
+  return iconCandidate() && image.width && image.height && image.width <= 128 && image.height <= 128;
+}
+bool EpubSourceCache::residentIcon(uint32_t key) const {
+  const auto* e = lookup(key);
+  return e && e->zip.header == key && e->smallIcon() && e->bytes && e->filled == e->zip.compressed;
+}
+
+bool EpubSourceCache::identifyIcon(book::BookSource& source, book::Arena& scratch, Entry& e) {
+  if (!e.iconCandidate()) return false;
+  if (!e.image.width) {
+    book::ZipEntry entry{};
+    entry.localHeaderOffset = e.zip.header;
+    entry.compressedSize = e.zip.compressed;
+    entry.uncompressedSize = e.zip.expanded;
+    entry.method = e.zip.method;
+    book::probeImage(source, entry, scratch, &e.image);
+  }
+  return e.smallIcon();
+}
+
+bool EpubSourceCache::fillEntry(StorageFile& file, book::BookSource& source, Entry& e) {
+  if (!e.zip.compressed || e.filled == e.zip.compressed) return true;
+  if (e.zip.kind == Catalog::Text && e.zip.expanded > 512 * 1024) {
+    while (e.large == Entry::Unknown) {
+      if (!source.continuePreload() || !inspectLarge(file, e)) {
+        stopProbe();
+        return false;
+      }
+    }
+    if (e.large != Entry::TextOnly) return false;
+  }
+  if (!header(file, e) || !admit(e, false)) return false;
+  while (e.filled < e.zip.compressed) {
+    if (!source.continuePreload()) return false;
+    const auto want = std::min<uint32_t>(16 * 1024, e.zip.compressed - e.filled);
+    const auto n = readFile(file, e.data + e.filled, e.bytes + e.filled, want);
+    if (n <= 0) {
+      drop(e);
+      return false;
+    }
+    e.filled += n;
+    e.speculative += n;
+    stats_.warmed += n;
+    stats_.outstanding += n;
+    if (e.zip.kind == Catalog::Image) stats_.imageRead += n;
+    else stats_.textRead += n;
+  }
+  return true;
+}
+
+void EpubSourceCache::preloadBook(StorageFile& file, book::BookSource& source, book::Arena& scratch) {
+  managed_ = true;
+  if (stats_.wholeBook || resources::compactExternalMemory()) return;
+  uint64_t missing = 0;
+  for (size_t i = 0; i < count_; ++i) {
+    auto& e = index_[i];
+    if (!source.continuePreload()) return;
+    e.wanted = e.zip.kind == Catalog::Text || identifyIcon(source, scratch, e);
+    if (e.wanted && !e.bytes) missing += e.zip.compressed;
+  }
+  // cacheRoom also limits a single allocation by the largest free block.
+  // The book uses separate allocations. Let admission check each one.
+  const auto used = resources::Memory::get().snapshot().categories[size_t(resources::Category::BookSource)].current;
+  if (missing + used > resources::limits[size_t(resources::Category::BookSource)]) return;
+  for (size_t i = 0; i < count_; ++i) {
+    auto& e = index_[i];
+    if (e.wanted && !fillEntry(file, source, e)) {
+      trim();  // Actual allocator overhead or fragmentation can exceed the estimate.
+      return;
+    }
+  }
+  stats_.wholeBook = true;
+}
+
+void EpubSourceCache::preloadChapter(StorageFile& file, book::BookSource& source,
+                                    const book::ZipCatalog& zip, const book::ZipEntry& chapter,
+                                    const char* href, book::Arena& scratch) {
+  if (stats_.wholeBook || current_ == chapter.localHeaderOffset) return;
+  current_ = chapter.localHeaderOffset;
+  bool hasCandidates = false;
+  for (size_t i = 0; i < count_; ++i) {
+    auto& e = index_[i];
+    e.wanted = e.zip.header == current_;
+    if (e.zip.kind == Catalog::Text && !e.wanted) drop(e);
+    hasCandidates |= e.iconCandidate();
+  }
+  // Stage the text first, so collecting image references can read it from RAM.
+  auto* text = lookup(current_);
+  if (text && text->zip.header == current_) fillEntry(file, source, *text);
+  if (!hasCandidates) return;
+
+  struct References { EpubSourceCache* cache; const book::ZipCatalog& zip; } refs{this, zip};
+  const auto scan = book::ChapterLayout::visitImageReferences(source, chapter, href, scratch, [](void* state, uint32_t hash) {
+    auto& refs = *static_cast<References*>(state);
+    const auto* entry = refs.zip.findByHash(hash);
+    if (!entry) return;
+    auto* e = refs.cache->lookup(entry->localHeaderOffset);
+    if (e && e->zip.header == entry->localHeaderOffset && e->iconCandidate()) e->wanted = true;
+  }, &refs);
+  if (scan != book::BookStatus::Ok) current_ = UINT32_MAX;  // Retry an interrupted scan on re-entry.
+  for (size_t i = 0; i < count_; ++i) if (!index_[i].wanted) drop(index_[i]);
+  if (text && text->zip.header == current_ && text->filled < text->zip.compressed)
+    fillEntry(file, source, *text);
+  for (size_t i = 0; i < count_; ++i) {
+    auto& e = index_[i];
+    if (!source.continuePreload()) {
+      current_ = UINT32_MAX;
+      return;
+    }
+    if (e.wanted && identifyIcon(source, scratch, e)) fillEntry(file, source, e);
+  }
+}
+
 void EpubSourceCache::warm(StorageFile& file, uint32_t current, uint32_t next, bool wholeBook) {
+  if (managed_) return;  // Explicit chapter/book preloading owns residency.
   if (!index_ || (exhausted_ && current == current_) || !file) return;
   if (current != current_) {
     stopProbe();

@@ -27,12 +27,17 @@ class EpubSourceCache {
   struct Stats {
     uint64_t textRead = 0, imageRead = 0, fontRead = 0, hit = 0, warmed = 0, unused = 0, outstanding = 0,
              inspected = 0;
+    bool wholeBook = false;
   };
   EpubSourceCache() = default;
   EpubSourceCache(const EpubSourceCache&) = delete;
   EpubSourceCache& operator=(const EpubSourceCache&) = delete;
   ~EpubSourceCache() { clear(); }
   bool attach(const book::BookCatalog&, const char* identity);
+  void preloadBook(StorageFile&, book::BookSource&, book::Arena&);
+  void preloadChapter(StorageFile&, book::BookSource&, const book::ZipCatalog&,
+                      const book::ZipEntry&, const char* href, book::Arena&);
+  bool residentIcon(uint32_t header) const;
   int read(StorageFile&, uint64_t offset, void* dst, uint32_t length);
   bool dimensions(uint32_t header, book::ImageInfo&) const;
   void remember(uint32_t header, const book::ImageInfo&);
@@ -50,6 +55,9 @@ class EpubSourceCache {
     uint8_t header[30];
     enum { Unknown, TextOnly, Inline } large;
     book::ImageInfo image;
+    bool wanted = false;  // referenced by the chapter being prepared
+    bool iconCandidate() const;
+    bool smallIcon() const;
   };
   struct MarkupProbe;
   MarkupProbe* probe_ = nullptr;
@@ -63,6 +71,9 @@ class EpubSourceCache {
   Stats stats_;
   Entry* lookup(uint64_t offset) const;
   void drop(Entry&);
+  bool managed_ = false;
+  bool fillEntry(StorageFile&, book::BookSource&, Entry&);
+  bool identifyIcon(book::BookSource&, book::Arena&, Entry&);
   bool admit(Entry&, bool foreground);
   bool header(StorageFile&, Entry&);
 };

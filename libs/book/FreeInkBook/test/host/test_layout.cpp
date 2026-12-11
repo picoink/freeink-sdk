@@ -1277,6 +1277,113 @@ struct GrayCapture {
   }
 };
 
+void testInlineImages() {
+  OpenedBook opened;
+  CHECK(opened.open("minimal.epub"));
+  const auto* entry = opened.book.zip().find("OEBPS/text/inline-icons.xhtml");
+  CHECK(entry != nullptr);
+  if (!entry) return;
+  FakeFont font;
+  struct Geometry : PageSink {
+    PageImage icons[6]{};
+    PageTextRun letters[10]{};
+    uint32_t firstIconPage = 0, firstTextPage = 0, followingTextPage = 0;
+    unsigned count = 0;
+    bool onPage(const Page& page) override {
+      for (unsigned i = 0; i < page.imageCount && count < 6; ++i) {
+        if (!count) firstIconPage = page.pageIndex;
+        icons[count++] = page.images[i];
+      }
+      for (unsigned i = 0; i < page.runCount; ++i) {
+        const auto& run = page.runs[i];
+        if (run.len != 1 || run.text[0] < 'A' || run.text[0] > 'J') continue;
+        letters[run.text[0] - 'A'] = run;
+        if (run.text[0] == 'A') firstTextPage = page.pageIndex;
+        if (run.text[0] == 'B') followingTextPage = page.pageIndex;
+      }
+      return true;
+    }
+  };
+  for (const uint16_t size : {12, 30, 60}) {
+    Geometry sink;
+    auto params = stickyParams(font);
+    params.baseSizePx = size;
+    CHECK(ChapterLayout::layout(opened.source, opened.book.zip(), *entry, entry->name,
+                                params, opened.scratch, sink) == BookStatus::Ok);
+    CHECK_EQ(sink.count, 6u);
+    CHECK_EQ(sink.icons[4].height, 18);
+    CHECK_EQ(sink.letters[7].x, sink.icons[4].x + sink.icons[4].width);
+    CHECK_EQ(sink.icons[5].width, 32);
+    CHECK_EQ(sink.letters[9].x, sink.icons[5].x + 32);
+    CHECK_EQ(sink.icons[0].height, size);
+    CHECK_EQ(sink.icons[0].x, sink.letters[0].x + size / 2);
+    CHECK_EQ(sink.icons[0].y + size, sink.letters[0].baselineY);
+    CHECK_EQ(sink.letters[0].baselineY, sink.letters[1].baselineY);
+    CHECK_EQ(sink.letters[1].x, sink.icons[0].x + sink.icons[0].width);
+    CHECK_EQ(sink.icons[2].x, sink.icons[1].x + sink.icons[1].width);
+    CHECK_EQ(sink.icons[3].width, 64);
+    CHECK_EQ(sink.icons[3].x, (params.pageWidth - 64) / 2);
+  }
+  // Only one 28px line fits on each page. A (12px), the icon (32px)
+  // and B (12px) must wrap onto three pages without losing their order.
+  Geometry narrow;
+  auto params = stickyParams(font);
+  params.baseSizePx = 24;
+  params.pageWidth = params.marginLeft + params.marginRight + 40;
+  params.pageHeight = params.marginTop + params.marginBottom + 28;
+  CHECK(ChapterLayout::layout(opened.source, opened.book.zip(), *entry, entry->name,
+                              params, opened.scratch, narrow) == BookStatus::Ok);
+  CHECK_EQ(narrow.count, 6u);
+  CHECK_EQ(narrow.firstIconPage, narrow.firstTextPage + 1);
+  CHECK_EQ(narrow.followingTextPage, narrow.firstIconPage + 1);
+  CHECK_EQ(narrow.icons[0].x, params.marginLeft);
+
+}
+
+void testInlineGlyphs() {
+  OpenedBook opened;
+  CHECK(opened.open("minimal.epub"));
+  const auto& zip = opened.book.zip();
+  const auto* entry = zip.find("OEBPS/text/glyph.xhtml");
+  CHECK(entry != nullptr);
+  if (!entry) return;
+  struct IdeographFont : FakeFont {
+    int16_t advance(uint32_t cp, uint16_t size, uint8_t flags) override {
+      return cp >= 0x3400 ? size : FakeFont::advance(cp, size, flags);
+    }
+    bool inkBounds(uint32_t, uint16_t size, uint8_t, int16_t& top, uint16_t& height) override {
+      top = -int(size) * 3 / 4;
+      height = size * 7 / 8;
+      return true;
+    }
+  } font;
+  for (uint16_t size : {24, 48, 64}) {
+    LayoutParams params = stickyParams(font);
+    params.baseSizePx = size;
+    ImageCollectSink placed;
+    CHECK(ChapterLayout::layout(opened.source, zip, *entry, entry->name, params,
+                                opened.scratch, placed) == BookStatus::Ok);
+    CHECK_EQ(placed.count, 8u);
+    if (placed.count != 8u) continue;
+    for (int i = 0; i < 2; ++i) {
+      const auto& glyph = placed.images[i];
+      CHECK_EQ(glyph.crop.x, 3);
+      CHECK_EQ(glyph.crop.width, 18);
+      CHECK_EQ(glyph.height, size * 7 / 8);
+      static GrayCapture cap;
+      CHECK(ImageRenderer::render(opened.source, zip, glyph, opened.scratch, GrayCapture::onRow,
+                                  &cap) == BookStatus::Ok);
+      CHECK_EQ(cap.width, glyph.width);
+      CHECK_EQ(cap.pixels[0], 0);
+      CHECK_EQ(cap.pixels[cap.width / 4], 255);
+    }
+    for (int i = 2; i < 8; ++i) CHECK_EQ(placed.images[i].crop.width, 0);
+    CHECK_EQ(placed.images[2].width, 24);
+    CHECK_EQ(placed.images[3].height, size / 2);
+    CHECK_EQ(placed.images[5].width, 24);
+  }
+}
+
 void testImages() {
   OpenedBook opened;
   CHECK(opened.open("minimal.epub"));
@@ -1357,6 +1464,19 @@ void testImages() {
     CHECK(cap.pixels[5 * 32 + 24] < 16);              // top right: black
     CHECK(cap.pixels[20 * 32 + 24] > 240);            // bottom right: white
     opened.scratch.release(marked);
+  }
+
+  {
+    PageImage large = png;
+    large.width *= 2;
+    large.height *= 2;
+    static GrayCapture cap;
+    cap = GrayCapture{};
+    CHECK(ImageRenderer::render(opened.source, opened.book.zip(), large, opened.scratch,
+                                GrayCapture::onRow, &cap) == BookStatus::Ok);
+    CHECK_EQ(cap.rows, 96);
+    // Every pixel of a black source sample must remain black in the enlarged icon.
+    for (int y : {20, 21}) for (int x : {96, 97}) CHECK(cap.pixels[y * large.width + x] < 16);
   }
 
   // JPEG render (sips-converted twin of the pattern): lossy, so tolerances.
@@ -2042,6 +2162,8 @@ int main(int argc, char** argv) {
   testHyphenation(hyphenator);
   testKerningAffectsMeasurement();
   testWidowOrphan();
+  testInlineImages();
+  testInlineGlyphs();
   testImages();
   testProgressiveJpeg();
   testImagePrescanMemory();

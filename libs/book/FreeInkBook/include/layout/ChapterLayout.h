@@ -68,8 +68,9 @@ struct PageImage {
   const char* href;
   int16_t x;
   int16_t y;        // top edge
-  uint16_t width;   // placement size (aspect-preserving, never upscaled)
+  uint16_t width;   // placement size (aspect-preserving)
   uint16_t height;
+  GlyphCrop crop{};
 };
 
 // A tappable link region (an <a href> on this page). `target` is the
@@ -132,6 +133,12 @@ class ChapterLayout {
                            const char* chapterHref, const LayoutParams& params, Arena& scratch,
                            PageSink& sink, uint32_t* pageCountOut = nullptr,
                            uint32_t* totalCharsOut = nullptr, Arena* parseScratch = nullptr);
+
+  // Visits resolved image references without decoding image data. The caller
+  // can deduplicate these hashes using its existing resource index.
+  static BookStatus visitImageReferences(BookSource& source, const ZipEntry& chapter,
+                                         const char* href, Arena& scratch,
+                                         void (*visit)(void*, uint32_t), void* context);
 
   // Plain-text (.txt) layout: the whole file is one chapter, paragraphs
   // split on blank lines, single newlines flow as spaces. Justification,

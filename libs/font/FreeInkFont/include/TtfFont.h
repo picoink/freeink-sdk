@@ -132,6 +132,11 @@ class FontChain : public Font {
   uint32_t ligature(uint32_t left, uint32_t right, uint8_t styleFlags) override;
   bool covers(uint32_t codepoint) override;
 
+  bool inkBounds(uint32_t cp, uint16_t size, uint8_t flags, int16_t& top, uint16_t& height) override {
+    auto* face = fontFor(cp, flags);
+    return face && face->inkBounds(cp, size, flags, top, height);
+  }
+
   // The face that will draw `codepoint` in `styleFlags`. `faceFlagsOut`
   // (optional) receives the chosen face's registered style — renderers use
   // it to synthesize bold when no real bold face exists.

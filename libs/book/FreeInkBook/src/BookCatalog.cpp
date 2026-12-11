@@ -27,7 +27,7 @@ namespace {
 // never re-parses CSS from the container. Existing v1 catalog.fibc files read
 // as Stale and rebuild.
 // Version 4 identifies cacheable markup and media in each entry record.
-constexpr uint32_t kCatalogVersion = 4;
+constexpr uint32_t kCatalogVersion = 7;  // Preserve explicit image lengths in cached CSS.
 constexpr uint32_t kMagic = 0x43424946u;  // 'F''I''B''C' little-endian
 constexpr uint32_t kNoOffset = 0xFFFFFFFFu;
 constexpr uint16_t kNoSpine16 = 0xFFFFu;

@@ -40,6 +40,10 @@ class ImageBackend {
 };
 class ImageRenderer {
  public:
+  // Also measures visible ink for small raster glyph candidates. Called once
+  // per resource by the chapter pre-scan; ordinary probes stay header-only.
+  static void probeForLayout(BookSource&, const ZipEntry&, Arena&, ImageInfo&);
+
   // Renders `image` (a placement produced by layout or read from the page
   // cache) at its recorded size. Decode state comes from `scratch` and is
   // released before returning; pngle additionally uses bounded transient

@@ -50,6 +50,9 @@ class Font {
   // Distance from line top to baseline, in pixels.
   virtual int16_t ascent(uint16_t sizePx) = 0;
 
+  // Vertical ink bounds of a reference glyph, measured from the baseline.
+  virtual bool inkBounds(uint32_t, uint16_t, uint8_t, int16_t&, uint16_t&) { return false; }
+
   // Ligature substitution: the single codepoint that replaces the pair
   // (left, right) — e.g. 'f'+'i' → U+FB01 — or 0 when none applies. Pairs
   // chain (U+FB00+'i' → U+FB03). Layout applies this during measurement AND
@@ -91,6 +94,13 @@ class RasterFont : public Font {
  public:
   virtual bool hasGlyph(uint32_t codepoint) const = 0;
   bool covers(uint32_t codepoint) override { return hasGlyph(codepoint); }
+  bool inkBounds(uint32_t cp, uint16_t size, uint8_t, int16_t& top, uint16_t& height) override {
+    const auto* glyph = rasterize(cp, size);
+    if (!glyph || !glyph->height) return false;
+    top = glyph->yoff;
+    height = glyph->height;
+    return true;
+  }
   // Returns nullptr for missing glyphs. The bitmap must stay valid until the
   // next rasterize() call on the same font.
   virtual const GlyphBitmap* rasterize(uint32_t codepoint, uint16_t sizePx) = 0;

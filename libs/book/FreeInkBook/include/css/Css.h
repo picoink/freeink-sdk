@@ -28,21 +28,39 @@ namespace book {
 
 enum class TextAlign : uint8_t { Inherit = 0, Left, Right, Center, Justify };
 
+// Compact because every stylesheet keeps a fixed array of rules in the book arena.
+struct ImageLength {
+  enum Unit : uint16_t { Unset, Auto, Pixels, Em, RootEm, OtherLength };
+  uint16_t amount : 13;
+  Unit unit : 3;
+  ImageLength() : amount(0), unit(Unset) {}
+  ImageLength(Unit u, uint16_t n) : amount(n), unit(u) {}
+  static ImageLength parse(const char* value, uint32_t len);
+  int32_t pixels(int32_t em, int32_t rootEm) const;
+};
+
 // One declaration block with per-property "set" sentinels so later rules
 // override only what they declare.
 struct CssDecl {
-  uint16_t sizePct = 0;        // 0 = unset; % of the parent font size
-  bool sizeRootRelative = false;  // true = % of reader root size, for rem
-  int8_t weightBold = -1;      // -1 unset, 0 normal, 1 bold
-  int8_t styleItalic = -1;     // -1 unset, 0 normal, 1 italic
-  TextAlign align = TextAlign::Inherit;
-  int16_t textIndentPct = -1;  // -1 unset; % of em
-  int16_t marginLeftPct = -1;   // -1 unset; % of em, applied as inline/block start margin
-  int16_t marginTopPct = -1;   // -1 unset; % of em
+  uint16_t sizePct = 0;
+  int16_t textIndentPct = -1;
+  int16_t marginLeftPct = -1;
+  int16_t marginTopPct = -1;
   int16_t marginBottomPct = -1;
-  int8_t displayNone = -1;     // -1 unset, 1 = display:none
-  int8_t underline = -1;       // -1 unset, 0 none, 1 underline
-  int8_t vertAlign = -1;       // -1 unset, 0 baseline, 1 super, 2 sub
+  ImageLength imageHeight;
+  ImageLength imageWidth;
+  TextAlign align = TextAlign::Inherit;
+  bool sizeRootRelative = false;
+  // Keep the 512-rule stylesheet within the small profile's fixed arena.
+  // Signed two-bit values encode unset (-1), false (0) and true (1).
+  int8_t weightBold : 2;
+  int8_t styleItalic : 2;
+  int8_t displayBlock : 2;
+  int8_t displayNone : 2;
+  int8_t underline : 2;
+  int8_t vertAlign : 3;  // baseline, super or sub
+  CssDecl() : weightBold(-1), styleItalic(-1), displayBlock(-1), displayNone(-1),
+              underline(-1), vertAlign(-1) {}
 
   // Applies every property `over` declares on top of this one.
   void applyOver(const CssDecl& over);
