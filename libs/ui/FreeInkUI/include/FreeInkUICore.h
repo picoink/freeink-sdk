@@ -305,6 +305,7 @@ enum InputMask : uint16_t {
   // held, routing dispatches every frame with ActionEvent::dragPermille set to
   // the horizontal position within the element's rect (sliders, scrubbers).
   InputDrag = 1 << 9,
+  InputTab = 1 << 10, // Member of a keyboard-switchable tab strip.
   InputDefault = InputTouch | InputFocus | InputConfirm,
 };
 
@@ -1005,6 +1006,8 @@ private:
   bool enabled_;
 };
 
+enum class KeyboardMove : uint8_t { None, Left, Right, Up, Down, NextTab, PreviousTab, Confirm };
+
 struct InputSnapshot {
   bool touchReleased = false;
   bool touchPressed = false;
@@ -1023,6 +1026,7 @@ struct InputSnapshot {
   bool back = false;
   bool prev = false;
   bool next = false;
+  KeyboardMove keyboard = KeyboardMove::None;
 };
 
 struct ActionEvent {
@@ -1543,7 +1547,13 @@ public:
   }
 
   // A modal draws over the page but owns the remaining hit and focus targets.
-  void beginModal() { interactions_.clear(); }
+  void setKeyboardPage(uint32_t page) { keyboardPage_ = page; }
+  uint32_t keyboardPage() const { return keyboardPage_; }
+  uint16_t keyboardModal() const { return keyboardModal_; }
+  void beginModal(uint16_t id = 1) {
+    interactions_.clear();
+    keyboardModal_ = id;
+  }
 
   ActionEvent finish() { return interactions_.route(input_); }
 
@@ -1551,6 +1561,8 @@ private:
   DrawTarget &target_;
   const DeviceContext &device_;
   const InputSnapshot &input_;
+  uint32_t keyboardPage_ = 0;
+  uint16_t keyboardModal_ = 0;
   InteractionBuffer<MaxInteractions> &interactions_;
   AssetResolver *assets_ = nullptr;
 };

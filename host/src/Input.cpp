@@ -227,6 +227,14 @@ bool InputManager::popSwipe(float& x, float& y, float& x1, float& y1) {
   return true;
 }
 
+void InputManager::hostKeyboardConnected(bool connected) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (keyboardConnected_.exchange(connected) && !connected) {
+    tab5_ = {};
+    publishEventLocked({freeink::OrderedInput::Reset});
+  }
+}
+
 void InputManager::hostTab5Edge(uint8_t edge) {
   HostScope host;
   std::lock_guard<std::mutex> lock(mutex_);

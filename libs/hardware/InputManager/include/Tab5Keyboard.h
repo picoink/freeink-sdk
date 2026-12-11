@@ -6,6 +6,7 @@ namespace freeink {
 // UserDemo, components/m5_tab5_keyboard_component and m5tab5_keyboard_def.h.
 class Tab5Keyboard {
  public:
+  bool connected() const { return connected_; }
   // Transport owns the device handle. read/write each perform one register transaction.
   template<class Transport, class Emit>
   void poll(Transport& bus, uint32_t now, Emit emit) {
@@ -86,8 +87,22 @@ class Tab5Keyboard {
     shiftUsed_ |= shift;
     event.pressed = true;
     if (held(4, 0) || held(4, 1)) {
-      if (held(4, 0) && !held(4, 1) && id == 0) { event.kind = OrderedInput::Launcher; return true; }
-      return false;
+      if (!held(4, 0) || held(4, 1)) return false;
+      switch (id) {
+        case 0: event.kind = OrderedInput::Launcher; return true;       // Ctrl+Esc
+        case 32: event.kind = OrderedInput::CleanRefresh; return true; // Ctrl+R
+        case 69: event.button=OrderedInput::Language; break;
+        case 45: event.button=OrderedInput::Save; break;
+        case 58: event.button=OrderedInput::Undo; break;
+        case 34: event.button=OrderedInput::Redo; break;
+        case 60: event.button=OrderedInput::Copy; break;
+        case 59: event.button=OrderedInput::Cut; break;
+        case 61: event.button=OrderedInput::Paste; break;
+        case 44: event.button=OrderedInput::SelectAll; break;
+        case 47: event.button=OrderedInput::Find; break;
+        default: return false;
+      }
+      event.kind=OrderedInput::KeyboardKey;return true;
     }
     event.kind = OrderedInput::KeyboardKey;
     switch (id) {

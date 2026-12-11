@@ -1,0 +1,16 @@
+PicoInk offline input dictionary, format PIM1
+
+Pinyin readings, vocabulary and frequencies are derived from Android Pinyin IME via Rime pinyin-simp, Apache License 2.0.
+https://github.com/rime/rime-pinyin-simp/tree/0c6861ef7420ee780270ca6d993d18d4101049d0
+Source: pinyin_simp.dict.yaml. See PINYIN-AUTHORS and PINYIN-LICENSE.
+
+Preferred traditional character mappings are derived from Open Chinese Convert (OpenCC), Apache License 2.0.
+https://github.com/BYVoid/OpenCC/tree/b1afda764b33e8d13a91a48c32a4571312c5c024
+Source: data/dictionary/STCharacters.txt. See OPENCC-LICENSE.
+
+Two-part character decompositions are adapted from 開放詞典網 (KFCD), 漢語拆字字典, licensed under Creative Commons Attribution 3.0.
+https://github.com/kfcd/chaizi/tree/e177ab54ce4edf255315a60593ffecbd8167e96b
+https://creativecommons.org/licenses/by/3.0/
+Source: chaizi-jt.txt. See CHAIZI-LICENSE.
+
+PicoInk normalizes spellings, quantizes frequencies, converts the preferred traditional form, derives component spellings and ranks the subset built into firmware. The full resource and the built-in subset share these sources. Candidate ranking, the composition engine, keyboard and Writer editor are PicoInk implementations. YanReader-pico at a24ed24e5d624c3d8edbf65d1439d1fa06247d20 was the behavior reference.

@@ -44,7 +44,7 @@ struct TabBarProps {
   const TabItem* tabs = nullptr;
   uint8_t count = 0;
   ActionId action = NO_ACTION;
-  uint16_t inputMask = InputDefault | InputPrev | InputNext;
+  uint16_t inputMask = InputDefault | InputPrev | InputNext | InputTab;
   TextStyle text{};
   // selected state drives the pill: set selected.background + radius.
   StyleSet tabStyles{};

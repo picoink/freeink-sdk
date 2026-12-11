@@ -12,6 +12,8 @@
 // design-time tools can generate ordinary C++ against it.
 
 #include <FreeInkUI.h>
+#include "FreeInkUIKeyboard.h"
+#include <type_traits>
 #include <FreeInkUIComponentStyle.h>
 
 // Component style overrides (Screen::setComponentStyle). Its checks read a runtime pointer, so a
@@ -860,22 +862,31 @@ public:
   }
 
   const Interaction* focusedControl() const {
-    const auto index = interactions_.focusedIndex();
+    const auto index = focusIndex(interactions_.publishedData(), interactions_.publishedCount());
     if (index < 0 || size_t(index) >= interactions_.publishedCount()) return nullptr;
     return &interactions_.publishedData()[index];
   }
 
   // Called while building a paged list, after its visible controls are registered.
-  void focusBuiltControl(ActionId action, int16_t value) {
+  void focusBuiltControl(ActionId action, int16_t value, bool activateKeyboard = false) {
     for (size_t i = 0; i < interactions_.count(); ++i) {
       const auto& item = interactions_.data()[i];
       if (item.action == action && item.value == value && acceptsInput(item.inputMask, InputFocus)) {
+        if constexpr (KeyboardFocus) {
+          if (activateKeyboard || keyboard_.active()) {
+            keyboard_.request(action, value);
+            return;
+          }
+        }
         interactions_.setFocusedIndex(i);
         return;
       }
     }
   }
-  void clearFocus() { interactions_.setFocusedIndex(-1); }
+  void clearFocus() {
+    interactions_.setFocusedIndex(-1);
+    if constexpr (KeyboardFocus) keyboard_.dismiss();
+  }
 
   void setAssets(AssetResolver *assets) { assets_ = assets; }
   AssetResolver *assets() const { return assets_; }
@@ -966,12 +977,13 @@ public:
     if (static_cast<uint8_t>(lastRenderHint_) > static_cast<uint8_t>(refreshHint_))
       refreshHint_ = lastRenderHint_;
   }
-  void finishPresentation(bool success) {
+  void finishPresentation(bool success, uint32_t presentedAt = 0) {
     if (!presentationPending_) return;
     presentationPending_ = false;
     presentationFailed_ = !success;
     if (success) {
       presentationFailures_ = 0;
+      if constexpr (KeyboardFocus) keyboard_.presented(presentedAt);
       publishInteractions();
 #ifdef FREEINK_HOST
       freeink::host::commitHitRegions();
@@ -1017,7 +1029,8 @@ public:
     if (screen_)
       screen_(screen, screenUser_);
     if constexpr (KeyboardFocus) {
-      const auto index = interactions_.focusedIndex();
+      keyboard_.compose(frame.keyboardPage(), frame.keyboardModal(), interactions_.data(), interactions_.count(), frame.screen());
+      const auto index = focusIndex(interactions_.data(), interactions_.count());
       if (index >= 0 && size_t(index) < interactions_.count()) {
         const auto& item = interactions_.data()[index];
         if (acceptsInput(item.inputMask, InputFocus) && !hasState(item.state, StateDisabled))
@@ -1051,16 +1064,34 @@ public:
   // matches the last render (a dispatched handler that navigates makes the
   // remaining queued taps route against the old screen — same as taps landing
   // just before a transition).
-  ActionEvent route(const InputSnapshot &input) {
+  ActionEvent route(const InputSnapshot &input, uint32_t inputAt = 0) {
     if (!inputReady()) { ++cancelledInputs_; return {}; }
     // Reads the last-published table (see render()'s beginPublishCycle()/
     // publish()), never one a concurrent render is mid-rebuilding.
     if constexpr (KeyboardFocus) {
-      if (input.touchReleased) clearFocus();
+      if (input.keyboard != KeyboardMove::None) {
+        bool moved = false;
+        lastEvent_ = keyboard_.route(input.keyboard, interactions_.publishedData(),
+                                     interactions_.publishedCount(), moved, inputAt);
+        if (lastEvent_ || moved) {
+          interactions_.setFocusedIndex(-1);
+          clearTapFlash();
+          if (lastEvent_) dispatch(lastEvent_);
+          invalidate(RefreshHint::Fast);
+        }
+        return lastEvent_;
+      }
+      if (input.touchReleased) interactions_.setFocusedIndex(-1);
+      if (input.touchReleased || input.focusNext || input.focusPrev) keyboard_.dismiss();
       if (input.focusNext || input.focusPrev) invalidate(RefreshHint::Fast);
     }
     lastEvent_ = interactions_.routePublished(input);
     if (lastEvent_) {
+      if constexpr (KeyboardFocus) {
+        Interaction hit;
+        if (input.touchReleased && interactions_.hitPublished(input.touchX,input.touchY,lastEvent_.action,hit))
+          keyboard_.touched(hit);
+      }
       flashSuppressed_ = false;
       dispatch(lastEvent_);
       invalidate(RefreshHint::Fast);
@@ -1082,6 +1113,7 @@ public:
     Interaction hit{};
     if (!interactions_.hitPublished(input.touchX,input.touchY,action,hit)) return {};
     ActionEvent event{}; event.action=hit.action; event.value=hit.value;
+    if constexpr (KeyboardFocus) { interactions_.setFocusedIndex(-1); keyboard_.touched(hit); }
     clearTapFlash(); dispatch(event); lastEvent_=event; return event;
   }
 
@@ -1109,10 +1141,11 @@ private:
     interactions_.publish();
     publishedOrientation_=device_.orientation;
 #ifdef FREEINK_HOST
+    const int focused = focusIndex(interactions_.publishedData(), interactions_.publishedCount());
     for (size_t i = 0; i < interactions_.publishedCount(); ++i) {
       const auto& h = interactions_.publishedData()[i];
       freeink::host::hitPublished(h.rect.x, h.rect.y, h.rect.width, h.rect.height,
-                                h.action, h.value, KeyboardFocus && int(i) == interactions_.focusedIndex()
+                                h.action, h.value, KeyboardFocus && int(i) == focused
                                     ? State(h.state | StateFocused) : h.state);
     }
 #endif
@@ -1141,6 +1174,14 @@ private:
   const std::atomic<const ThemeTokens *> *sharedThemeRef_ = nullptr;
   std::unique_ptr<ThemeTokens> ownedTheme_;
   AssetResolver *assets_ = nullptr;
+  struct NoKeyboard {};
+  std::conditional_t<KeyboardFocus, KeyboardNavigation, NoKeyboard> keyboard_{};
+  int focusIndex(const Interaction* items, size_t n) const {
+    if constexpr (KeyboardFocus) {
+      if (keyboard_.active()) return keyboard_.index(items,n);
+    }
+    return interactions_.focusedIndex();
+  }
   InteractionBuffer<MaxInteractions> interactions_{};
   ScreenFn screen_ = nullptr;
   void *screenUser_ = nullptr;

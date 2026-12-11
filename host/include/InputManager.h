@@ -51,6 +51,8 @@ class InputManager {
   // Physical POWER is sampled independently of the firmware command queue.
   void hostPowerLevel(HostSource source, bool down);
   void hostKey(uint8_t key, bool down);
+  bool keyboardConnected() const { return keyboardConnected_.load(); }
+  void hostKeyboardConnected(bool connected);
   void hostTab5Edge(uint8_t edge);
   void hostHome(bool held);
   void hostTouch(bool held) { touchHeld_ = held; }
@@ -60,6 +62,7 @@ class InputManager {
  private:
   freeink::TouchGesture gesture_;
   freeink::Tab5Keyboard tab5_;
+  std::atomic<bool> keyboardConnected_{false};
   float gestureX_=0,gestureY_=0;
   void hostSwipe(float x, float y, float x1, float y1);
   mutable std::mutex mutex_;

@@ -5465,17 +5465,59 @@ void testFreeInkAppDispatchesScreenActions() {
   CHECK(app.refreshHint() == RefreshHint::Fast);
 }
 
+void testScopedKeyboardNavigation() {
+  KeyboardNavigation navigation;
+  const Interaction items[] = {
+    {{0,0,50,40},1,0}, {{52,0,50,40},1,1}, {{104,0,50,40},1,2,InputDefault,StateDisabled},
+    {{0,42,50,40},1,3}, {{52,42,50,40},1,4},
+    {{0,90,50,30},2,0,InputTab,StateSelected}, {{51,90,50,30},2,1,InputTab,StateDisabled},
+    {{102,90,50,30},2,2,InputTab}
+  };
+  const Interaction dialog[] = {
+    {{0,0,150,120},9,0,InputTouch}, {{10,10,100,40},3,10},
+    {{10,55,100,40},3,11,InputDefault,StateSelected},
+    {{0,100,50,20},2,0,InputTab} // Even a misregistered tab is inert in a modal.
+  };
+  bool moved = false;
+  auto key = [&](KeyboardMove move) { moved=false; return navigation.route(move,items,8,moved); };
+  navigation.compose(1,0,items,8,{0,0,160,120});
+  key(KeyboardMove::Down); CHECK(moved);
+  key(KeyboardMove::Right); CHECK_EQ(navigation.index(items,8),1);
+  key(KeyboardMove::Right); CHECK(!moved);
+  key(KeyboardMove::Down); CHECK_EQ(navigation.index(items,8),4);
+  key(KeyboardMove::Down); CHECK(!moved);
+  CHECK_EQ(key(KeyboardMove::NextTab).value,2);
+  CHECK_EQ(key(KeyboardMove::PreviousTab).value,2);
+  navigation.compose(1,2,dialog,4,{0,0,160,120}); navigation.presented(100);
+  CHECK_EQ(navigation.index(dialog,4),2);
+  CHECK(!navigation.route(KeyboardMove::NextTab,dialog,4,moved));
+  CHECK(!navigation.route(KeyboardMove::PreviousTab,dialog,4,moved));
+  navigation.route(KeyboardMove::Up,dialog,4,moved);
+  CHECK_EQ(navigation.route(KeyboardMove::Confirm,dialog,4,moved).value,10);
+  Interaction reordered[] = {items[4],items[0],items[7],items[5]};
+  navigation.compose(1,0,reordered,4,{0,0,160,120}); navigation.presented(150);
+  CHECK_EQ(navigation.index(reordered,4),0);
+  CHECK(!navigation.route(KeyboardMove::NextTab,reordered,4,moved,120));
+  CHECK_EQ(navigation.route(KeyboardMove::NextTab,reordered,4,moved,151).value,2);
+  navigation.compose(2,0,items,8,{0,0,160,120});
+  CHECK_EQ(navigation.index(items,8),0);
+  navigation.compose(1,0,items,8,{0,0,160,120});
+  CHECK_EQ(navigation.index(items,8),4);
+  navigation.compose(1,0,items,2,{0,0,160,120});
+  CHECK_EQ(navigation.index(items,2),0); // Focused control disappeared.
+}
+
 void testKeyboardFocusAcrossPages() {
   FakeDrawTarget draw;
   DeviceContext device{200,120};
   using App = FreeInkApp<8,4,true>;
   App app(draw,device);
-  struct Page { App* app; int16_t first; bool focusFirst; } page{&app,0,false};
+  struct Page { App* app; int16_t first; bool focusFirst; bool activateKeyboard; } page{&app,0,false,false};
   app.setScreen([](App::ScreenType& s,void* data) {
     auto& p = *static_cast<Page*>(data);
     for (int16_t i = 0; i < 2; ++i)
       s.frame().hit({0,int16_t(i*40),120,40},ActionBack,int16_t(p.first+i));
-    if (p.focusFirst) p.app->focusBuiltControl(ActionBack,p.first);
+    if (p.focusFirst) p.app->focusBuiltControl(ActionBack,p.first,p.activateKeyboard);
   }, &page);
   app.renderDeferred(); app.finishPresentation(true);
   InputSnapshot next; next.focusNext = true;
@@ -5489,6 +5531,16 @@ void testKeyboardFocusAcrossPages() {
   app.invalidate(); app.renderDeferred(); app.finishPresentation(true);
   InputSnapshot confirm; confirm.confirm = true;
   CHECK_EQ(app.route(confirm).value,2);
+
+  // A connected keyboard can confirm the requested row on its very first key.
+  app.clearFocus();
+  page.first = 4; page.activateKeyboard = true;
+  app.invalidate(); app.renderDeferred(); app.finishPresentation(true);
+  CHECK(app.focusedControl() && app.focusedControl()->value == 4);
+  InputSnapshot enter; enter.keyboard = KeyboardMove::Confirm;
+  const auto event = app.route(enter);
+  CHECK_EQ(event.action,ActionBack);
+  CHECK_EQ(event.value,4);
 }
 
 void testDeferredPresentation() {
@@ -6482,6 +6534,7 @@ int main() {
   testScreenAnchoredLayout();
   testFreeInkAppDispatchesScreenActions();
   testDeferredPresentation();
+  testScopedKeyboardNavigation();
   testKeyboardFocusAcrossPages();
   testPersistentNavigation();
   testGray2DisplayBitmap();

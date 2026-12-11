@@ -48,9 +48,9 @@ int main() {
     });
   };
   bus.online = false;
-  poll(5); poll(10); assert(bus.probes == 1);
+  poll(5); poll(10); assert(bus.probes == 1 && !kb.connected());
   bus.online = true;
-  bus.tap(44); poll(1005); assert(bus.mode == 0 && typed.empty());
+  bus.tap(44); poll(1005); assert(bus.mode == 0 && typed.empty() && kb.connected());
   bus.edge(43,true); bus.tap(44); bus.edge(43,false); bus.tap(44);
   bus.edge(42,true); bus.tap(22); bus.tap(39); bus.tap(54); bus.edge(42,false);
   poll(1015); assert(typed == "Aa/:=");
@@ -65,6 +65,11 @@ int main() {
   const int nav[]{7,8,-1,0,1,2,3,4,5,9,10};
   for (unsigned i = 0; i < events.size(); ++i)
     if (i != 2) assert(events[i].kind == OrderedInput::KeyboardKey && events[i].button == nav[i]);
+  events.clear(); typed.clear();
+  bus.edge(56,true); bus.edge(32,true); bus.edge(32,true); bus.edge(32,false);
+  bus.edge(57,true); bus.tap(32); bus.edge(57,false); bus.edge(56,false);
+  bus.tap(32); poll(1040);
+  assert(events.size() == 2 && events[0].kind == OrderedInput::CleanRefresh && typed == "r");
   // Bursts retain FIFO order. Duplicate edges, invalid coordinates and the empty sentinel emit nothing.
   typed.clear();
   for (int id = 29; id <= 40; ++id) bus.tap(id);
@@ -72,7 +77,7 @@ int main() {
   bus.fifo.push_back(0xfe); bus.fifo.push_back(0xff);
   poll(1045); assert(typed == "qwertyuiop;'a");
   bus.edge(43,true); poll(1055);
-  bus.online = false; poll(1065); assert(events.back().kind == OrderedInput::Reset);
+  bus.online = false; poll(1065); assert(!kb.connected() && events.back().kind == OrderedInput::Reset);
   bus.online = true; poll(2065); bus.tap(44); poll(2075); assert(typed.back() == 'a');
   bus.edge(56,true); poll(2085);
   for (unsigned i = 0; i < 16; ++i) bus.tap(44);
